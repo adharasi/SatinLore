@@ -124,9 +124,10 @@ export async function verifyPublicReader(request, config) {
   try {
     const response = await authStore(config, "session", { tokenHash: await digest(token) });
     if (!response.ok) return null;
-    const { subject, expiresAt } = await response.json();
+    const { subject, expiresAt, billingGeneration } = await response.json();
+    if (billingGeneration != null && !HEX.test(billingGeneration)) return null;
     if (!SUBJECT.test(subject) || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return null;
-    return { subject, expiresAt, authMode: "email", isFounder: false };
+    return { subject, expiresAt, authMode: "email", isFounder: false, ...(billingGeneration ? {billingGeneration} : {}) };
   } catch {
     return null;
   }
@@ -134,7 +135,7 @@ export async function verifyPublicReader(request, config) {
 
 export async function revokePublicReader(config, session) {
   try {
-    const response = await authStore(config, "revoke", { subject: session.subject });
+    const response = await authStore(config, "revoke", { subject: session.subject, billingGeneration: session.billingGeneration ?? null });
     if (response.ok) return { "Set-Cookie": readerCookie(config) };
   } catch { /* The caller reports that revocation was not confirmed. */ }
   return null;
@@ -334,6 +335,7 @@ export class PublicReaderAuth {
     this.sql.exec("CREATE TABLE IF NOT EXISTS password_credentials (subject TEXT PRIMARY KEY, salt TEXT NOT NULL, digest TEXT NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, subject TEXT NOT NULL, expires INTEGER NOT NULL)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS session_subject ON sessions(subject, expires)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS reader_generations (subject TEXT PRIMARY KEY, generation TEXT NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS quota (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)");
   }
   clean(now) {
@@ -374,7 +376,8 @@ export class PublicReaderAuth {
     return this.sql.exec("SELECT salt, digest FROM password_credentials WHERE subject = ?", subject).toArray()[0];
   }
   session(tokenHash, now) {
-    return this.sql.exec("SELECT subject, expires AS expiresAt FROM sessions WHERE token_hash = ? AND expires > ?",
+    return this.sql.exec(`SELECT s.subject, s.expires AS expiresAt, g.generation AS billingGeneration FROM sessions s
+      LEFT JOIN reader_generations g ON g.subject=s.subject WHERE s.token_hash=? AND s.expires>?`,
       tokenHash, now).toArray()[0];
   }
   passwordAttemptQuota(subject, client, now) {
@@ -539,13 +542,16 @@ export class PublicReaderAuth {
           return json({});
         });
       } else if (url.pathname === "/revoke" && SUBJECT.test(body.subject)) {
-        this.storage.transactionSync(() => {
+        return this.storage.transactionSync(() => {
+          const prior = this.sql.exec("SELECT generation FROM reader_generations WHERE subject=?", body.subject).toArray()[0];
+          if ((prior?.generation ?? null) !== (body.billingGeneration ?? null)) return json({}, 409);
+          this.sql.exec("INSERT OR REPLACE INTO reader_generations VALUES (?,?)", body.subject, randomToken());
           this.sql.exec("DELETE FROM challenges WHERE subject = ?", body.subject);
           this.sql.exec("DELETE FROM password_challenges WHERE subject = ?", body.subject);
           this.sql.exec("DELETE FROM password_credentials WHERE subject = ?", body.subject);
           this.sql.exec("DELETE FROM sessions WHERE subject = ?", body.subject);
+          return json({});
         });
-        return json({});
       } else return json({}, 404);
       if (response.ok) await this.schedule();
       return response;
