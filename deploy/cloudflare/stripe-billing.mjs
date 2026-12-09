@@ -2,7 +2,9 @@ import { launchCommerceNamespace, readStripePayment, reverseCheckout, settleChec
 import { APP_ORIGIN } from "./public-auth.mjs";
 
 export const STRIPE_WEBHOOK_PATH = "/api/billing/stripe/webhook";
-export const STRIPE_API_VERSION = "2024-06-20";
+export const STRIPE_API_VERSION = "2026-11-18.endive";
+const LEGACY_STRIPE_VERSION = "2024-06-20";
+const requestVersion = env => env.STRIPE_MODE === "test" ? STRIPE_API_VERSION : LEGACY_STRIPE_VERSION;
 const STRIPE_ORIGIN = "https://api.stripe.com";
 const ORDER_METADATA = "satinlore_checkout";
 const SOURCE_METADATA = "satinlore_reader";
@@ -11,7 +13,7 @@ const orderId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const currency = /^[a-z]{3}$/u;
 const signaturePattern = /^[a-f0-9]{64}$/u;
 const encoder = new TextEncoder();
-const webhookTypes = new Set(["payment_intent.succeeded", "invoice.payment_succeeded", "customer.subscription.updated",
+const webhookTypes = new Set(["payment_intent.succeeded", "invoice.payment_succeeded", "invoice.payment_failed", "customer.subscription.updated",
   "customer.subscription.deleted", "refund.created", "refund.updated", "charge.dispute.closed"]);
 
 export function stripeIdentifier(value, prefix) {
@@ -61,14 +63,14 @@ async function boundedText(message, limit = maxPayload) {
 
 async function stripeRequest(env, path, body, fetcher, idempotencyKey) {
   if (!stripeKeyConfigured(env)) throw new Error("Stripe API not configured");
-  const headers = {Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, "Stripe-Version": STRIPE_API_VERSION};
+  const headers = {Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, "Stripe-Version": requestVersion(env)};
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
   if (body) headers["Content-Type"] = "application/x-www-form-urlencoded";
   const response = await fetcher(`${STRIPE_ORIGIN}/v1/${path}`, {method: body ? "POST" : "GET", headers, redirect: "manual",
     signal: AbortSignal.timeout(8000), ...(body ? {body: new URLSearchParams(body)} : {})});
   if (!response.ok) throw new Error("Stripe request failed");
   const value = JSON.parse(await boundedText(response));
-  if (!value || typeof value !== "object" || (typeof value.livemode === "boolean" && value.livemode !== (env.STRIPE_MODE === "live"))) {
+  if (!value || typeof value !== "object" || (value.object !== "list" && value.livemode !== (env.STRIPE_MODE === "live"))) {
     throw new Error("Unexpected Stripe response");
   }
   return value;
@@ -93,7 +95,7 @@ export async function stripeCheckout(checkout, plan, env, fetcher = fetch) {
   const returnUrl = stripeBillingUrl(env);
   const body = {
     mode: monthly ? "subscription" : "payment",
-    "payment_method_types[0]": "card",
+    [requestVersion(env) === STRIPE_API_VERSION ? "allowed_payment_method_types[0]" : "payment_method_types[0]"]: "card",
     client_reference_id: checkout.id,
     success_url: `${returnUrl}?order=${checkout.id}`,
     cancel_url: `${returnUrl}?order=${checkout.id}&cancelled=1`,
@@ -108,7 +110,7 @@ export async function stripeCheckout(checkout, plan, env, fetcher = fetch) {
   if (monthly) body["line_items[0][price_data][recurring][interval]"] = "month";
   const session = await stripeRequest(env, "checkout/sessions", body, fetcher, `satinlore-checkout-${checkout.id}`);
   if (session.object !== "checkout.session" || session.mode !== body.mode || session.client_reference_id !== checkout.id ||
-      session.adaptive_pricing?.enabled === true ||
+      (requestVersion(env) === LEGACY_STRIPE_VERSION && session.adaptive_pricing?.enabled === true) ||
       session.amount_total !== checkout.amountMinor || session.currency !== body["line_items[0][price_data][currency]"]) {
     throw new Error("Stripe checkout does not match confirmed pricing");
   }
@@ -160,20 +162,45 @@ async function signatureValid(header, body, secret) {
 const ledgerFields = (id, providerSaleId, providerTransactionId, amountMinor, iso) => ({id, providerSaleId, providerTransactionId,
   eventId: `stripe:${providerTransactionId}`, amountMinor, currency: iso.toUpperCase()});
 
-function invoicePayment(invoice) {
-  const id = debtOrder(invoice.subscription_details?.metadata);
+async function invoicePayments(filter, env, fetcher) {
+  const params = new URLSearchParams({...filter, status: "paid", limit: "2"});
+  const list = await stripeRequest(env, `invoice_payments?${params}`, null, fetcher);
+  if (list.object !== "list" || list.has_more !== false || !Array.isArray(list.data) || list.data.length > 1) {
+    throw new Error("Ambiguous Stripe invoice payments");
+  }
+  return list.data[0] ?? null;
+}
+
+async function invoicePayment(invoice, version, env, fetcher) {
+  const modern = version === STRIPE_API_VERSION;
+  const details = modern ? (invoice.parent?.type === "subscription_details" ? invoice.parent.subscription_details : null) : invoice.subscription_details;
+  const id = debtOrder(details?.metadata);
   if (!id || !["subscription_create", "subscription_cycle"].includes(invoice.billing_reason)) return null;
+  const subscription = modern ? details.subscription : invoice.subscription;
   const [line] = invoice.lines?.data ?? [];
   const periodStart = time(line?.period?.start), periodEnd = time(line?.period?.end);
-  if (invoice.object !== "invoice" || invoice.status !== "paid" || invoice.paid !== true || invoice.paid_out_of_band === true ||
-      invoice.collection_method !== "charge_automatically" || !invoiceId(invoice.id) || !subscriptionId(invoice.subscription) ||
-      !paymentId(invoice.payment_intent) || !positive(invoice.amount_paid) || !currency.test(invoice.currency) ||
-      invoice.lines.has_more !== false || invoice.lines.data.length !== 1 || line?.type !== "subscription" || line.proration !== false ||
-      line.amount !== invoice.amount_paid || line.currency !== invoice.currency || !periodStart || !periodEnd || periodStart >= periodEnd) {
-    throw new Error("Invalid Stripe invoice");
+  const lineDetails = line?.parent?.subscription_item_details;
+  const validLine = modern ? line?.parent?.type === "subscription_item_details" && lineDetails?.proration === false &&
+    lineDetails.subscription === subscription : line?.type === "subscription" && line.proration === false;
+  if (invoice.object !== "invoice" || invoice.status !== "paid" || invoice.collection_method !== "charge_automatically" ||
+      !invoiceId(invoice.id) || !subscriptionId(subscription) || !positive(invoice.amount_paid) || !currency.test(invoice.currency) ||
+      invoice.lines?.has_more !== false || invoice.lines.data.length !== 1 || !validLine || line.amount !== invoice.amount_paid ||
+      line.currency !== invoice.currency || !periodStart || !periodEnd || periodStart >= periodEnd) throw new Error("Invalid Stripe invoice");
+
+  let intent = invoice.payment_intent;
+  if (modern) {
+    // A paid Invoice can include funds received outside Stripe. Bind exactly one paid card intent covering the full amount.
+    const payment = await invoicePayments({invoice: invoice.id}, env, fetcher);
+    if (payment?.object !== "invoice_payment" || payment.invoice !== invoice.id || payment.status !== "paid" ||
+        payment.livemode !== (env.STRIPE_MODE === "live") || payment.payment?.type !== "payment_intent" ||
+        payment.currency !== invoice.currency || payment.amount_paid !== invoice.amount_paid) throw new Error("Invalid Stripe invoice payment");
+    intent = payment.payment.payment_intent;
+  } else if (invoice.paid !== true || invoice.paid_out_of_band === true) {
+    throw new Error("Unverified Stripe invoice");
   }
-  return {...ledgerFields(id, invoice.subscription, invoice.id, invoice.amount_paid, invoice.currency),
-    periodStart, periodEnd, renewal: invoice.billing_reason === "subscription_cycle", paymentId: invoice.payment_intent};
+  if (!paymentId(intent)) throw new Error("Invalid Stripe payment intent");
+  return {...ledgerFields(id, subscription, invoice.id, invoice.amount_paid, invoice.currency),
+    periodStart, periodEnd, renewal: invoice.billing_reason === "subscription_cycle", paymentId: intent};
 }
 
 async function reversalTarget(namespace, id, env, fetcher) {
@@ -181,16 +208,27 @@ async function reversalTarget(namespace, id, env, fetcher) {
   if (!result.ok) throw new Error("Payment lookup unavailable");
   const {payment} = await result.json();
   if (payment) return payment;
-  // Stripe can deliver reversals before the payment webhook. Trusted metadata on
-  // the underlying Stripe objects distinguishes the app’s payments from others.
+  // A reversal can precede the payment webhook. Resolve the same order through Stripe's own records.
   const intent = await stripeRequest(env, `payment_intents/${id}`, null, fetcher);
   if (intent.object !== "payment_intent" || intent.id !== id) throw new Error("Invalid payment lookup");
   const ownOrder = debtOrder(intent.metadata);
   if (ownOrder) return {id: ownOrder, kind: "one-time", providerSaleId: id, providerTransactionId: id};
-  if (!invoiceId(intent.invoice)) return null;
-  const invoice = await stripeRequest(env, `invoices/${intent.invoice}`, null, fetcher);
-  if (invoice.id !== intent.invoice || invoice.payment_intent !== id) throw new Error("Invalid invoice lookup");
-  const paid = invoicePayment(invoice);
+  const version = requestVersion(env);
+  let invoiceRef = intent.invoice;
+  if (version === STRIPE_API_VERSION) {
+    const allocation = await invoicePayments({"payment[type]": "payment_intent", "payment[payment_intent]": id}, env, fetcher);
+    if (!allocation) return null;
+    if (allocation.object !== "invoice_payment" || allocation.payment?.type !== "payment_intent" ||
+        allocation.payment.payment_intent !== id || allocation.status !== "paid" || !invoiceId(allocation.invoice)) {
+      throw new Error("Invalid payment allocation");
+    }
+    invoiceRef = allocation.invoice;
+  }
+  if (!invoiceId(invoiceRef)) return null;
+  const invoice = await stripeRequest(env, `invoices/${invoiceRef}`, null, fetcher);
+  if (invoice.id !== invoiceRef) throw new Error("Invalid invoice lookup");
+  const paid = await invoicePayment(invoice, version, env, fetcher);
+  if (paid && paid.paymentId !== id) throw new Error("Invalid invoice payment lookup");
   return paid && {...paid, kind: "monthly"};
 }
 
@@ -208,7 +246,7 @@ export async function handleStripeWebhook(request, env, fetcher = fetch) {
     event = JSON.parse(raw);
   } catch { return failure(400); }
   if (event?.object !== "event" || !stripeIdentifier(event.id, "evt") || event.livemode !== (env.STRIPE_MODE === "live") ||
-      event.api_version !== STRIPE_API_VERSION || !time(event.created) || event.account) return failure(400);
+      (event.api_version !== requestVersion(env) && event.api_version !== LEGACY_STRIPE_VERSION) || !time(event.created) || event.account) return failure(400);
   if (!webhookTypes.has(event.type)) return new Response(null, {status: 204});
   const value = event.data?.object;
   if (!value || typeof value !== "object") return failure(400);
@@ -223,13 +261,17 @@ export async function handleStripeWebhook(request, env, fetcher = fetch) {
         result = await settleCheckout(namespace, {...ledgerFields(id, value.id, value.id, value.amount_received, value.currency), paymentId: value.id});
       }
     } else if (event.type === "invoice.payment_succeeded") {
-      const paid = invoicePayment(value);
+      const paid = await invoicePayment(value, event.api_version, env, fetcher);
       if (paid) result = await settleSubscription(namespace, paid);
+    } else if (event.type === "invoice.payment_failed") {
+      // The paid period already expires on schedule. Stripe can retry this invoice and later send a successful payment.
+      if (value.object !== "invoice" || !invoiceId(value.id)) return failure(400);
     } else if (["customer.subscription.updated", "customer.subscription.deleted"].includes(event.type)) {
       const id = debtOrder(value.metadata);
       if (id) {
         if (value.object !== "subscription" || !subscriptionId(value.id)) return failure(400);
-        const periodEnd = time(value.current_period_end);
+        const item = value.items?.has_more === false && value.items.data?.length === 1 ? value.items.data[0] : null;
+        const periodEnd = time(event.api_version === STRIPE_API_VERSION ? item?.current_period_end : value.current_period_end);
         const deletion = event.type === "customer.subscription.deleted";
         const previous = event.data?.previous_attributes;
         if (deletion || (typeof previous?.cancel_at_period_end === "boolean" && previous.cancel_at_period_end !== value.cancel_at_period_end)) {
