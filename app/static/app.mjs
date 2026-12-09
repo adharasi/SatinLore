@@ -562,7 +562,7 @@ function display(state = latest) {
   text("status", ({DISCONNECTED: "Disconnected", READY_PAUSED: "Connected · paused",
     PLAYING: state.mode === "lovense" ? "Toy playback" : "Simulator running", CONNECTING: "Connecting…", STOPPING: "Stopping…", ERROR_PAUSED: "Error · paused"})[state.state] || "Paused");
   text("device-label", state.deviceLabel ?? "Toy");
-  text("connection-badge", state.mode === "lovense" ? "LOVENSE REMOTE" : "SIMULATED");
+  text("connection-badge", state.mode === "lovense" ? "YOUR TOY" : "SIMULATED");
   text("output-label", state.mode === "lovense" ? "Level sent to toy" : "Simulator level");
   $("transport").setAttribute("aria-label", state.mode === "lovense" ? "Toy playback controls" : "Simulator playback controls");
   $("transport").dataset.running = String(Boolean(state.running || pendingStart));
@@ -600,13 +600,13 @@ function display(state = latest) {
     publicMode ? "Sign in to connect your toy. You can still read." : "Check your sign-in before starting. Your story is still readable.";
   else if (importing) readiness = "Opening your text. Start will be available after analysis and connection.";
   else if (libraryMutation || story?.deleting) readiness = "Finishing the library change. Playback stays paused.";
-  else if (!story) readiness = liveReader ? "Add a story or pair your toy." : "Add a story or open Toy setup.";
+  else if (!story) readiness = liveReader ? "Add a story or pair your toy." : "Add a story or connect your toy.";
   else if (!story.model.analysisReady) readiness = story.model.analysisStatus === "error" ? "Analysis needs attention. Open Advanced in Reading controls and choose Analyse again." : "Preparing story suggestions. You can keep reading while you wait.";
   else if (nocturneOperation) readiness = "Nocturne is reviewing scene cues. Start is available when it finishes.";
   else if (!state.connected) readiness = live ? "Choose Pair toy to connect your toy." :
-    "Choose Simulator to try this story, or open Toy setup to connect your own toy.";
+    "Choose Simulator to try this story, or connect your own toy.";
   else if (!navigator.locks) readiness = "Start needs browser Web Locks. Use a current browser over HTTPS or localhost; reading still works here.";
-  else if (state.mode === "lovense" && state.canStart === false) readiness = state.reason || "Complete Toy setup and confirm the short connection test before Start.";
+  else if (state.mode === "lovense" && state.canStart === false) readiness = state.reason || "Connect your toy and finish the short movement check before you choose Start.";
   else if (finished) readiness = "Story finished. Replay returns to the first section and asks you to confirm playback.";
   else if (!hasStoryActivity) readiness = "No scene changes detected. Choose a background level in Reading controls or adjust a section in Advanced.";
   else readiness = `Ready. Start asks you to confirm maximum ${state.ceiling}/20. Stop keeps your story and connection ready.`;
@@ -1558,7 +1558,7 @@ async function openDraftText() {
       {folderId: folders.some(folder => folder.id === folderFilter) ? folderFilter : null});
     $("draft-story").value = ""; $("draft-title").value = ""; text("draft-status", "");
     show(latest.connected ? "Story opened for this visit. Choose Start when you’re ready." :
-      "Story opened for this visit. Choose Toy setup to connect your toy.");
+      "Story opened for this visit. Connect your toy when you’re ready.");
   } catch (error) { text("draft-status", error.message || "Could not open your story. Your writing is still here."); }
 }
 
