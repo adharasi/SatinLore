@@ -5,7 +5,7 @@ import {readFile} from "node:fs/promises";
 import {chromium, expect} from "playwright/test";
 
 const origin = "https://app.satinlore.com";
-const mime = {html: "text/html", js: "text/javascript", mjs: "text/javascript", css: "text/css", svg: "image/svg+xml"};
+const mime = {html: "text/html", js: "text/javascript", mjs: "text/javascript", css: "text/css", svg: "image/svg+xml", webp: "image/webp", woff: "font/woff"};
 const browser = await chromium.launch({headless: true,
   ...(process.env.SATINLORE_CHROMIUM_EXECUTABLE_PATH ? {executablePath: process.env.SATINLORE_CHROMIUM_EXECUTABLE_PATH} : {}),
 });
@@ -95,10 +95,10 @@ async function browserPage(width, account = {pendingPassword: "", savedPassword:
       return route.fulfill({json: {...row, ok: true, duplicate: false}});
     }
     if (path.startsWith("/api/")) return route.fulfill({status: 401, json: {error: "Sign in first."}});
-    const file = ({"/": "index.html", "/signup": "signup.html", "/support": "feedback.html", "/help": "help.html"})[path] ?? path.slice(1);
+    const file = ({"/": "index.html", "/signup": "signup.html", "/login": "signup.html", "/support": "feedback.html", "/help": "help.html"})[path] ?? path.slice(1);
     if (!/^(?:(?:index|signup|feedback|help)\.html|static\/[A-Za-z0-9_.\/-]+)$/.test(file) || file.includes("..")) return route.fulfill({status: 404});
-    let body = await readFile(new URL("../dist/private-app/" + file, import.meta.url), "utf8");
-    if (file.endsWith(".html")) body = body.replace("</head>", '<meta name="satinlore-public-auth" content="true"><meta name="satinlore-reader-mode" content="live"></head>');
+    let body = await readFile(new URL("../dist/private-app/" + file, import.meta.url));
+    if (file.endsWith(".html")) body = body.toString("utf8").replace("</head>", '<meta name="satinlore-public-auth" content="true"><meta name="satinlore-reader-mode" content="live"></head>');
     return route.fulfill({contentType: mime[file.split(".").at(-1)], body});
   });
   return {context, page: await context.newPage(), posts, account, requestedPaths};
@@ -387,6 +387,23 @@ try {
   await expect(mobile.page.locator("#public-guides")).toHaveCount(0);
   await expect(mobile.page.getByText(/simulator/i)).toHaveCount(0);
   await mobile.context.close();
+  const direct = await browserPage(375);
+  direct.account.savedPassword = password;
+  await direct.page.goto(origin + "/login");
+  await expect(direct.page.locator("#public-login-form")).toBeVisible();
+  await expect(direct.page.locator("#workspace-header, #draft-story, script[src$='/app.mjs']")).toHaveCount(0);
+  await direct.page.locator("#public-email").fill(email);
+  await direct.page.locator("#public-show-forgot").click();
+  await expect(direct.page.locator("#public-forgot-email")).toHaveValue(email);
+  await direct.page.locator("#public-forgot").click();
+  await direct.page.locator("#public-reset-code").fill(code);
+  await direct.page.locator("#public-reset-password").fill(replacementPassword);
+  await direct.page.locator("#public-reset").click();
+  await expect(direct.page.locator("#public-account-status")).toContainText("Password changed");
+  await direct.page.locator("#public-password").fill(replacementPassword);
+  await direct.page.locator("#public-login").click();
+  await direct.page.waitForURL(origin + "/");
+  await direct.context.close();
   assert.deepEqual(errors, []);
   console.log("Public reader Chromium smoke passed: model selection, movement-based toy recommendations, guest reading, email verification and password recovery, onboarding, unavailable Lovense pairing, Nocturne analysis, feedback, cross-context story and preference sync, sign-out, and 320px onboarding.");
 } finally { await browser.close(); }

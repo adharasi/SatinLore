@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-appearance-default="dark">
+<html lang="en-GB" data-appearance-default="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,19 +11,30 @@
   <script type="module" src="/static/signup.mjs"></script>
 </head>
 <body class="signup-page">
-  <header class="signup-header"><span class="signup-brand">SatinLore</span><a href="/">Back to reader</a></header>
-  <main class="signup-main">
-    <section class="signup-card" aria-labelledby="public-account-heading">
-      <h1 id="public-account-heading">Create your account</h1>
-      <p id="public-account-intro" class="signup-intro">Enter your email and choose a password. We’ll send you a code to confirm your email.</p>
+  <a class="skip-link" href="#account-content">Skip to account form</a>
+  <header class="signup-header">
+    <a class="signup-brand" href="/" aria-label="SatinLore reader"><svg class="brand-mark" viewBox="0 0 37 37" aria-hidden="true"><path d="M27.1 3.8c-9.5 0-18.8 6.9-18.8 14.5 0 6.2 9.5 6.6 9.5 10.7 0 2.4-3.6 4-8.7 3.6M27.1 3.8c-2 6.6-8.3 12.5-13.1 14.6-6.6 2.8-8.1 7.7-4.9 14.2 11.2 0 20.5-7.5 20.5-14.3 0-4.4-4.1-5.8-8.5-7.2"/></svg><span>SatinLore</span></a>
+    <nav id="signup-existing-account" aria-label="Account" hidden><span id="signup-account-prompt">Already have an account?</span> <a id="signup-sign-in" href="/login">Sign in</a></nav>
+  </header>
+  <main class="signup-main" id="account-content">
+    <figure class="signup-cover">
+      <img src="/static/signup-art/letter.webp" width="724" height="724" alt="" fetchpriority="high">
+      <figcaption><span>From the reading room</span>
+        <blockquote>“It was the longest I could bear to wait without hearing from you.”</blockquote>
+        <cite>Yours, in Ink</cite></figcaption>
+    </figure>
+    <section id="account-panel" class="signup-card" aria-labelledby="public-account-heading" hidden>
+      <h1 id="public-account-heading"><span id="signup-heading-lead">Create your </span><em id="signup-heading-accent">account.</em></h1>
+      <p id="public-account-intro" class="signup-intro">Start reading for free with a story of your own.</p>
       <form id="public-register-form" method="post">
         <label for="public-register-email">Email address</label>
-        <input id="public-register-email" name="email" type="email" autocomplete="username" maxlength="254" required>
+        <input id="public-register-email" name="email" placeholder="you@example.com" autocapitalize="none" spellcheck="false" type="email" autocomplete="username" maxlength="254" required>
         <label for="public-register-password">Password</label>
-        <input id="public-register-password" name="password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="public-password-help" required>
+        <div class="signup-password"><input id="public-register-password" name="password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="public-password-help" required>
+          <button id="signup-show-password" class="signup-show" aria-controls="public-register-password" aria-pressed="false" aria-label="Show password" type="button" hidden>Show</button></div>
         <p id="public-password-help" class="note">Use 15 to 128 characters.</p>
         <label class="signup-check"><input id="public-adult" type="checkbox" required> I am 18 or older.</label>
-        <button id="public-register" type="submit" class="primary signup-primary">Create account</button>
+        <button id="public-register" type="submit" class="primary signup-primary">Create free account</button>
       </form>
       <form id="public-code-form" method="post" hidden>
         <label for="public-code">Six-digit code</label>
@@ -38,14 +49,30 @@
         <input id="public-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
         <label class="signup-check"><input id="public-remember" type="checkbox"> Keep me signed in for 30 days</label>
         <button id="public-login" type="submit" class="primary signup-primary">Sign in</button>
+        <button id="public-show-forgot" class="quiet-button" type="button">Forgot password?</button>
+      </form>
+      <form id="public-forgot-form" method="post" hidden>
+        <label for="public-forgot-email">Email address</label>
+        <input id="public-forgot-email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
+        <button id="public-forgot" type="submit" class="primary signup-primary">Send reset code</button>
+        <button id="public-forgot-back" class="quiet-button" type="button">Back to sign in</button>
+      </form>
+      <form id="public-reset-form" method="post" hidden>
+        <label for="public-reset-code">Six-digit code</label>
+        <input id="public-reset-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <label for="public-reset-password">New password</label>
+        <input id="public-reset-password" type="password" autocomplete="new-password" aria-describedby="reset-password-help" maxlength="256" required>
+        <p id="reset-password-help" class="note">Use 15 to 128 characters.</p>
+        <button id="public-reset" type="submit" class="primary signup-primary">Save new password</button>
+        <div class="signup-actions"><button id="public-reset-back" class="quiet-button" type="button">Change email</button><button id="public-resend-reset" class="quiet-button" type="button">Send a new code</button></div>
       </form>
       <p id="public-account-status" class="signup-status" role="status"></p>
-      <noscript><p>Enable JavaScript to create your account.</p></noscript>
-      <footer class="signup-footer">
-        <p id="signup-existing-account">Already have an account? <a id="signup-sign-in" href="/login">Sign in</a></p>
-        <a href="/help#privacy-help" target="_blank" rel="noopener">Account and data privacy</a>
-      </footer>
+
     </section>
+    <noscript><p class="signup-card">Enable JavaScript to use your SatinLore account.</p></noscript>
   </main>
+  <footer class="signup-footer"><a href="/">Back to reader</a>
+    <a href="/help#privacy-help" target="_blank" rel="noopener">Account and data privacy</a>
+  </footer>
 </body>
 </html>

@@ -13,7 +13,7 @@ import { createPrivateAppWorker } from "../deploy/cloudflare/worker.mjs";
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const APP = "https://app.satinlore.com", BETA = "https://beta.satinlore.com";
 const privateCanary = "PRIVATE_READER_CANARY_20261102";
-const privateName = "PRIVATE_PRESET_CANARY_20261102";
+const privateTitle = "PRIVATE_TITLE_CANARY_20261102";
 const apiRequests = [], apiResponses = [], unexpected = [], errors = [], diagnosticPages = [];
 let browser, mf, phase = "initializing";
 const log = value => { phase = value; console.log(`Beta browser phase: ${value}.`); };
@@ -21,96 +21,34 @@ const watchdog = setTimeout(() => { console.error(`Beta browser check exceeded f
 watchdog.unref();
 const mime = name => name.endsWith(".mjs") || name.endsWith(".js") ? "text/javascript" : name.endsWith(".css") ? "text/css" : name.endsWith(".svg") ? "image/svg+xml" : "text/html";
 
-async function range(page, id, value) {
-  await page.locator("#" + id).evaluate((node, next) => { node.value = String(next); node.dispatchEvent(new Event("input", { bubbles: true })); }, value);
-}
 async function output(page, expected) {
   await page.waitForFunction(value => document.querySelector("#output").textContent === `${value} / 20`, expected);
 }
-async function stopped(page) { await page.locator("#stop").click(); await output(page, 0); }
 async function sidebar(page, section = "reader") {
   if (await page.locator("#settings-panel").isHidden()) await page.getByRole("button", { name: "Reading controls", exact: true }).click();
   const tab = page.locator(`#settings-${section}-tab`);
   if (await tab.getAttribute("aria-selected") !== "true") await tab.click();
   await page.locator(`#${section}-settings`).waitFor({ state: "visible" });
 }
-async function closeSidebar(page) {
-  if (await page.locator("#settings-panel").isVisible()) await page.locator("#close-settings").click();
-}
-async function disclosure(page, selector) {
-  const details = page.locator(selector);
-  if (!await details.evaluate(node => node.open)) await details.locator("summary").click();
-}
-async function start(page) {
-  await page.locator("#start").click(); await page.locator("#start-dialog").waitFor({ state: "visible" });
-  await page.locator("#confirm-start").click(); await page.locator("#start-dialog").waitFor({ state: "hidden" });
-}
-async function chooseFlexer(page, { tested = true } = {}) {
+async function checkUnpairedSetup(page) {
   if (await page.locator("#setup-dialog").isHidden()) await page.locator("#choose-toy").click();
   await page.locator("#setup-model").selectOption("flexer");
-  await page.locator("#setup-mode-simulator").click(); await page.locator("#setup-primary").click();
-  if (new URL(page.url()).origin === APP) {
-    await page.locator("#setup-test").waitFor({ state: "visible" });
-    assert.equal(await page.locator("#setup-selection").isHidden(), true);
-    if (!tested) return;
-    await page.locator("#setup-test").click();
-    await page.locator("#setup-response-checked").check();
-    await page.locator("#setup-primary").click();
-    await sidebar(page);
-    await page.locator("#open-calibration").click();
-  } else {
-    await page.locator("#setup-selection").waitFor({ state: "visible" });
-    assert.equal(await page.locator("#setup-devices").inputValue(), "");
-    await page.locator("#setup-devices").selectOption("sim-flexer"); await page.locator("#setup-primary").click();
-  }
-  await page.locator("#calibration-view").waitFor({ state: "visible" });
-  if (!tested) return;
-  await page.locator("#calibration-test-vibrate").click();
-  await page.locator("#calibration-confirm-vibrate").check();
-}
-async function exploreCalibration(page) {
-  const movements = [
-    { channel: "vibrate", values: { maximum: 5, minimum: 1, background: 2, preferred: 3, recovery: 0 } },
-    { channel: "fingering", values: { maximum: 4, minimum: 1, background: 1, preferred: 2, recovery: 0 } },
-  ];
-  for (const {channel, values} of movements) {
-    assert.equal(await page.locator(`#calibration-movement-${channel}`).isVisible(), true);
-    assert.equal(await page.locator(`#calibration-use-${channel}`).isChecked(), true);
-    for (const [key, value] of Object.entries(values)) {
-      await range(page, `calibration-${key}-${channel}`, value);
-    }
-    assert.match(await page.locator("#calibration-status").textContent(), /Draft updated/);
-    await range(page, `calibration-test-level-${channel}`, values.background);
-    await page.locator(`#calibration-test-${channel}`).click();
-    const confirmation = page.locator(`#calibration-confirm-${channel}`);
-    await confirmation.check();
-    await page.locator(`#calibration-rating-good-${channel}`).click();
-    await output(page, 0);
-  }
-  // Check explicit single-movement selection before the legacy one-channel
-  // playback assertions. Both movements started checked on the same page.
-  await page.locator("#calibration-use-vibrate").uncheck();
-  await page.locator("#calibration-continuity").selectOption("continuous");
-  await page.locator("#calibration-apply").click();
-  await page.locator("#setup-practice-picker").waitFor({ state: "visible" });
-  await page.locator("#calibration-view").waitFor({ state: "hidden" });
-  await page.locator("#setup-practice-story").selectOption("evening-train-v1");
-  await page.locator("#setup-primary").click();
-  await page.locator("#setup-coach").waitFor({ state: "visible" });
-  await page.waitForFunction(() => document.querySelector("#analysis-status").dataset.state === "ready");
-  assert.equal(await page.locator("#story-title").textContent(), "The evening train");
+  assert.equal(await page.locator("#setup-mode-simulator").count(), 0);
+  assert.match(await page.locator("#setup-primary").textContent(), /connect flexer/i);
+  await page.locator("#setup-close").click();
   await output(page, 0);
 }
-async function savePreset(page, name, scope) {
-  await sidebar(page, "story"); await disclosure(page, "#preset-mount details");
-  await page.locator("#account-preset-name").fill(name); await page.locator("#account-preset-scope").selectOption(scope);
-  const saved = page.waitForResponse(response => new URL(response.url()).pathname === "/api/presets" && response.request().method() === "POST");
-  await page.getByRole("button", { name: "Save current settings", exact: true }).click();
-  const response = await saved; assert.equal(response.status(), 200);
-  const state = await response.json(); assert.equal(state.playback, "paused");
-  await page.waitForFunction(value => Array.from(document.querySelectorAll("#account-preset-picker option")).some(option => option.textContent.startsWith(value)), name);
-  await output(page, 0); return state.presets.find(preset => preset.name === name);
+
+async function openStory(page, title, body) {
+  await page.locator("#draft-title").fill(title);
+  await page.locator("#draft-story").fill(body);
+  await page.locator("#open-draft").click();
+  await page.waitForFunction(() => document.querySelector("#analysis-status").dataset.state === "ready");
+  assert.equal(await page.locator("#story-title").textContent(), title);
+  assert.equal(await page.locator("#start").isDisabled(), true, "Reading without a paired toy cannot start device output.");
+  await output(page, 0);
 }
+
 async function requestInPage(page, method, pathname, body) {
   return page.evaluate(async ({ method, pathname, body }) => {
     const response = await fetch(pathname, { method, headers: { "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -164,14 +102,15 @@ try {
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   const jwk = { ...await exportJWK(publicKey), kid: "synthetic-beta-browser", alg: "RS256" };
   const keyResolver = createLocalJWKSet({ keys: [jwk] });
-  const worker = createPrivateAppWorker({ keyResolver, lovenseFetcher: async () => { assert.fail("The simulator must not issue a vendor token."); } });
+  const worker = createPrivateAppWorker({ keyResolver, lovenseFetcher: async () => { assert.fail("Reading or inspecting setup must not issue a vendor token."); } });
   async function token(founder = false) {
     const now = Math.floor(Date.now() / 1000);
     return new SignJWT({ iss: "https://" + env.ACCESS_TEAM_DOMAIN, aud: env.ACCESS_AUD, sub: founder ? "synthetic-founder" : "synthetic-reader",
       email: founder ? env.FOUNDER_EMAIL : env.BETA_TESTER_EMAILS, type: "app", iat: now, exp: now + 3600,
     }).setProtectedHeader({ alg: "RS256", kid: jwk.kid }).sign(privateKey);
   }
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ headless: true, ...(process.env.SATINLORE_CHROMIUM_EXECUTABLE_PATH ?
+    { executablePath: process.env.SATINLORE_CHROMIUM_EXECUTABLE_PATH } : {}) });
   async function context(founder = false) {
     const signed = await token(founder), ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     await ctx.route("**/*", async route => {
@@ -192,7 +131,7 @@ try {
     return ctx;
   }
 
-  log("creating a private account and exploring Flexer movements");
+  log("creating a private account and checking unpaired reading");
   const appContext = await context(), page = await appContext.newPage(); await page.goto(APP + "/");
   await page.locator("#account-adult").waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Set up saved presets", exact: true }).click();
@@ -206,45 +145,17 @@ try {
   await page.locator("#account-welcome").waitFor({ state: "hidden" });
   assert.equal(await page.locator("#beta-recording").count(), 0, "Normal app never offers beta recording.");
   assert.equal((await requestInPage(page, "POST", "/api/beta/recordings", {})).status, 404);
-  await chooseFlexer(page); await exploreCalibration(page);
-  log("checking continuity Hold Ease off and zero maximum");
-  await sidebar(page); await page.locator("#follow-scroll").uncheck();
-  await page.locator("#feel-mode").selectOption("continuous");
-  await disclosure(page, ".feel-adjustments details:has(#feel-minimum)"); await range(page, "feel-minimum", 1); await range(page, "feel-background", 1);
-  await range(page, "feel-recovery", 0);
-  await sidebar(page);
-  // Opening or closing the reading sidebar deliberately pauses playback.
-  // Keep its controls available before Start while checking live adjustments.
-  await start(page); await output(page, 1);
-  await page.locator("#feel-hold").click(); await page.locator("#next").click(); await output(page, 1);
-  assert.match(await page.locator("#feel-status").textContent(), /hold/i);
-  await page.locator("#feel-easeoff").click(); await output(page, 0);
-  await page.locator("#next").click(); await output(page, 0);
-  await page.locator("#feel-follow").click(); await page.waitForFunction(() => document.querySelector("#output").textContent !== "0 / 20");
-  await range(page, "cap", 0); await output(page, 0);
-  assert.equal(await page.locator("#ceiling-dialog").isVisible(), false);
-  await stopped(page); await range(page, "cap", 4); await output(page, 0);
-  await sidebar(page, "story"); await disclosure(page, "#reading-feedback");
-  const appRequestsBeforeMark = apiRequests.filter(value => value.origin === APP && value.path === "/api/beta/recordings").length;
-  await page.locator('[data-reading-issue="too-strong"]').click();
-  assert.match(await page.locator("#reading-feedback [role=status]").textContent(), /for this visit/);
-  assert.equal(await page.locator("#reading-feedback-sharing").isHidden(), true);
-  assert.equal(apiRequests.filter(value => value.origin === APP && value.path === "/api/beta/recordings").length, appRequestsBeforeMark);
-  const globalPreset = await savePreset(page, "Synthetic global settings", "account");
-  const storyPreset = await savePreset(page, "Synthetic story settings", "story");
-  assert.equal(globalPreset.toy, "flexer"); assert.equal(storyPreset.scope, "story");
-  assert.ok(/^[a-f\d-]{36}$/.test(storyPreset.storyId));
+  await checkUnpairedSetup(page);
+  const savedTitle = "Private browser fixture";
+  await openStory(page, savedTitle, "A short neutral reading fixture.");
+  assert.equal(await page.locator("#reading-feedback").isHidden(), true, "Unplayed sections cannot be marked as a device experience.");
   await sidebar(page, "story"); await page.locator("#save-story").click();
   await page.locator("#confirm-save").click(); await page.waitForFunction(() => document.querySelector("#save-status").dataset.state === "saved");
   await page.reload(); await output(page, 0);
   await page.locator("#account-welcome").waitFor({ state: "hidden" });
-  await page.waitForFunction(() => document.querySelector("#story-title").textContent === "The evening train" && document.querySelector("#analysis-status").dataset.state === "ready");
-  await chooseFlexer(page, { tested: false }); await page.locator("#setup-close").click();
-  await sidebar(page, "story"); await page.locator("#account-preset-picker").selectOption(globalPreset.id);
-  await page.getByRole("button", { name: "Apply preset", exact: true }).click(); await output(page, 0);
-  await page.locator("#account-preset-picker").selectOption(storyPreset.id);
-  await page.getByRole("button", { name: "Apply preset", exact: true }).click(); await output(page, 0);
-  assert.equal(await page.locator("#pause").isDisabled(), true, "Loading either preset cannot arm playback.");
+  await page.waitForFunction(title => document.querySelector("#story-title").textContent === title &&
+    document.querySelector("#analysis-status").dataset.state === "ready", savedTitle);
+  assert.equal(await page.locator("#start").isDisabled(), true, "Reopening a saved story cannot arm device playback.");
 
   log("checking beta consent masking and durable session recording");
   const betaContext = await context(), beta = await betaContext.newPage(); await beta.goto(BETA + "/");
@@ -255,18 +166,10 @@ try {
   await beta.locator("#beta-recording-change").click();
   await beta.locator("#beta-recording-agree").check(); await beta.locator("#beta-recording-start").click();
   await beta.waitForFunction(() => document.querySelector("#beta-recording").dataset.state === "recording");
-  await beta.locator("#draft-story").fill(privateCanary);
-  await chooseFlexer(beta); await beta.locator("#setup-close").click();
-  await beta.locator("#open-draft").click();
-  await beta.waitForFunction(() => document.querySelector("#analysis-status").dataset.state === "ready");
-  await start(beta); await stopped(beta);
-  await sidebar(beta, "story"); await disclosure(beta, "#reading-feedback");
-  await beta.locator('[data-reading-issue="missed-movement"]').click();
-  assert.match(await beta.locator("#reading-feedback [role=status]").textContent(), /queued in the beta recording/);
-  await sidebar(beta, "story"); await disclosure(beta, "#preset-mount details");
-  await beta.locator("#account-preset-name").fill(privateName); // Never saved, never a recording field.
-  await sidebar(beta);
-  await disclosure(beta, ".feel-adjustments details:has(#feel-minimum)"); await range(beta, "feel-background", 2);
+  await checkUnpairedSetup(beta);
+  await openStory(beta, privateTitle, privateCanary);
+  await sidebar(beta, "story");
+  assert.equal(await beta.locator("#reading-feedback").isHidden(), true);
   await beta.locator("#beta-recording-pause").click();
   await beta.waitForFunction(() => document.querySelector("#beta-recording").dataset.state === "paused");
   await beta.locator("#beta-recording-pause").click();
@@ -278,22 +181,25 @@ try {
   const sid = recorded.value.sessions[0].sid;
   const detail = await requestInPage(beta, "GET", "/api/beta/recordings/" + sid);
   assert.equal(detail.status, 200); assert.ok(detail.value.events.length > 0);
-  assert.ok(detail.value.events.some(event => event.type === "output" && Object.values(event.channels).some(level => level > 0)), "The consented timeline retains a real simulated test's nonzero output.");
-  assert.deepEqual(detail.value.events.filter(event => event.type === "reading-feedback").map(({issue, position}) => ({issue, position})), [{issue: "missed-movement", position: 0}]);
+  assert.equal(detail.value.session.mode, "live");
+  assert.equal(detail.value.events.some(event => event.type === "output" &&
+    Object.values(event.channels).some(level => level > 0)), false, "The unpaired session records no nonzero device movement.");
+  assert.ok(detail.value.events.some(event => event.type === "step" && event.step === "choose"), "Opening toy setup is represented in the consented timeline.");
+  assert.equal(detail.value.events.some(event => event.type === "reading-feedback"), false);
   const privateCapture = JSON.stringify(apiRequests.filter(value => /\/api\/(?:beta|lovense)\//.test(value.path)));
-  assert.ok(!privateCapture.includes(privateCanary) && !privateCapture.includes(privateName), "Private text or preset input entered a recording/control request.");
+  assert.ok(!privateCapture.includes(privateCanary) && !privateCapture.includes(privateTitle), "Private story text or title entered a recording/control request.");
   assert.equal((await requestInPage(beta, "GET", "/api/admin/beta-recordings")).status, 403, "A tester cannot inspect other participants.");
 
   log("checking founder filters replay seeking and deletion");
   const adminContext = await context(true), admin = await adminContext.newPage();
   await admin.goto(BETA + "/admin");
   await admin.waitForFunction(() => document.querySelectorAll(".session-button").length > 0);
-  await admin.locator("#review-mode").selectOption("simulator"); await admin.locator("#review-toy").selectOption("flexer");
+  await admin.locator("#review-mode").selectOption("live");
   await admin.waitForFunction(() => document.querySelectorAll(".session-button").length === 1);
   await admin.locator(".session-button").click(); await admin.locator("#review-player").waitFor({ state: "visible" });
   await admin.locator("#review-play").click(); await admin.waitForFunction(() => document.querySelector("#review-play").textContent === "Pause");
   await admin.locator("#review-play").click(); await admin.locator("#review-speed").selectOption("2");
-  await admin.locator("#review-position").press("End"); assert.match(await admin.locator("#review-title").textContent(), /Flexer/);
+  await admin.locator("#review-position").press("End"); assert.match(await admin.locator("#review-title").textContent(), /Live connection/i);
   await admin.setViewportSize({ width: 390, height: 844 });
   assert.ok(await admin.locator("body").evaluate(node => node.scrollWidth <= node.ownerDocument.documentElement.clientWidth + 1), "Beta admin fits a phone width.");
   await beta.locator("#beta-recording-delete").click();
@@ -303,7 +209,7 @@ try {
   assert.deepEqual(unexpected, [], "Unexpected external services were blocked.");
   assert.deepEqual(errors, [], "Reader/admin produced a browser runtime error.");
   await Promise.all([appContext.close(), betaContext.close(), adminContext.close()]);
-  console.log("Beta browser checks passed: signed account registration, per-movement calibration, saved account/story presets, paused reload, continuity/Hold/Ease off/zero, beta-only consent, real durable timelines, masked private inputs, founder-only replay/filter/seek, withdrawal and phone admin layout. No real identity, vendor API, hardware or private story used.");
+  console.log("Beta browser checks passed: signed account registration, unpaired reading and setup, saved-story reload, beta-only consent, durable timelines, masked private story text and title, founder-only replay/filter/seek, withdrawal and phone admin layout. No real identity, vendor API, hardware or private story used.");
 } catch(error) {
   // Deliberately omit tokens, headers, request bodies, stories and preset names.
   const pages=[];

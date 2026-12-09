@@ -41,26 +41,34 @@ function emailAddress(value) {
   return email;
 }
 
-export function publicReaderConfiguration(env) {
-  if (env.PUBLIC_READER_ENABLED !== "true" || env.PRIVATE_APP_ENABLED !== "true" || env.PUBLIC_APP_ORIGIN !== APP_ORIGIN) return null;
-  const key = typeof env.PUBLIC_READER_OTP_KEY === "string" ? env.PUBLIC_READER_OTP_KEY.toLowerCase() : "";
+function mailConfiguration(env, beta) {
   const region = env.AUTH_SES_REGION;
   const from = emailAddress(env.AUTH_SES_FROM_EMAIL);
   const accessKey = env.AUTH_SES_ACCESS_KEY_ID;
   const secretKey = env.AUTH_SES_SECRET_ACCESS_KEY;
   const sessionToken = env.AUTH_SES_SESSION_TOKEN;
-  const store = env.PUBLIC_READER_AUTH;
-  if (!HEX.test(key) || /^0+$/.test(key) || !store?.idFromName || !store?.get ||
-      !env.READER_ACCOUNTS?.idFromName || !env.READER_ACCOUNTS?.get || typeof region !== "string" ||
-      !/^[a-z]{2}(?:-[a-z]+)+-\d$/.test(region) || !from ||
+  if (!beta && accessKey === undefined && secretKey === undefined && typeof env.AUTH_MAILER?.sendCode === "function") {
+    return { service: env.AUTH_MAILER };
+  }
+  if (typeof region !== "string" || !/^[a-z]{2}(?:-[a-z]+)+-\d$/.test(region) || !from ||
       typeof accessKey !== "string" || !/^[A-Z0-9]{16,128}$/.test(accessKey) ||
       typeof secretKey !== "string" || !/^[A-Za-z0-9/+=]{32,128}$/.test(secretKey) ||
       (sessionToken !== undefined && (typeof sessionToken !== "string" || !/^[A-Za-z0-9/_+=-]{16,4096}$/.test(sessionToken)))) return null;
+  return { region, from, accessKey, secretKey, sessionToken };
+}
+
+export function publicReaderConfiguration(env) {
+  if (env.PUBLIC_READER_ENABLED !== "true" || env.PRIVATE_APP_ENABLED !== "true" || env.PUBLIC_APP_ORIGIN !== APP_ORIGIN) return null;
+  const key = typeof env.PUBLIC_READER_OTP_KEY === "string" ? env.PUBLIC_READER_OTP_KEY.toLowerCase() : "";
+  const store = env.PUBLIC_READER_AUTH;
   const beta = env.BETA_PREVIEW_PREFIX === "/beta";
+  const email = mailConfiguration(env, beta);
+  if (!HEX.test(key) || /^0+$/.test(key) || !store?.idFromName || !store?.get ||
+      !env.READER_ACCOUNTS?.idFromName || !env.READER_ACCOUNTS?.get || !email) return null;
   return {
     cookieName: beta ? BETA_READER_COOKIE : AUTH_COOKIE, cookiePath: beta ? "/beta" : "/",
     origin: APP_ORIGIN, issuer: APP_ORIGIN, audience: "satinlore-public-email-v1",
-    key, store, email: { region, from, accessKey, secretKey, sessionToken },
+    key, store, email,
   };
 }
 

@@ -388,7 +388,7 @@ async function sceneStagePatternChecks(page) {
   await openSettings(page, "story");
   await page.locator("#open-movement-tuning").click();
   assert.equal(await page.locator("#settings-reader-tab").getAttribute("aria-selected"), "true");
-  assert.ok(await page.locator(".simulator-section:has(#simulator-visual):has(#feel-channel) #feel-rhythm").isVisible());
+  assert.ok(await page.locator(".movement-tuning:has(#feel-channel) #feel-rhythm").isVisible());
   const tune = page.getByText("Movement limits", {exact: true});
   if (!await tune.evaluate(summary => summary.parentElement.open)) await tune.click();
   await setRange(page, "cap", 18);

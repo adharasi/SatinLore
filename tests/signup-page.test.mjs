@@ -8,7 +8,7 @@ const page = readFileSync(new URL("../app/static/signup.html", import.meta.url),
 const address = "reader@example.invalid", passphrase = "river lantern paper clock";
 const order = "12345678-1234-1234-1234-123456789012";
 
-function fixture({base = "/beta", billing = true, search = "", signedIn = false} = {}) {
+function fixture({base = "/beta", billing = true, search = "", pathname = "/signup", signedIn = false} = {}) {
   const nodes = new Map(), calls = [], destinations = [], writes = [], timers = new Map();
   let active, timerId = 0, session = signedIn;
   for (const [, id] of page.matchAll(/\bid="([^"]+)"/gu)) {
@@ -24,12 +24,14 @@ function fixture({base = "/beta", billing = true, search = "", signedIn = false}
     if (billing && selector.includes("satinlore-launch-usage")) return {content: "enabled"};
     return null;
   }};
-  const window = {location: {search, replace: path => destinations.push(path)}, crypto: {randomUUID: () => "session-event"},
+  const window = {location: {pathname, search, replace: path => destinations.push(path)}, crypto: {randomUUID: () => "session-event"},
     localStorage: {setItem: (...args) => writes.push(args)}};
   mountSignupPage({document, window, fetchSession: async () => Response.json({authenticated: session, expiresAt: Date.now() + 60_000}),
     setTimer: callback => { timers.set(++timerId, callback); return timerId; }, clearTimer: id => timers.delete(id),
     request: async (action, body) => {
       calls.push({action, body});
+      if (action === "forgot") return {challenge: "reset-initial", resendAfter: 60};
+      if (action === "reset") return {reset: true};
       if (action === "register") return {challenge: "initial", resendAfter: 60};
       if (action === "resend") return {challenge: "replacement", resendAfter: 60};
       if (action === "verify") {
@@ -48,6 +50,11 @@ test("beta registration keeps the reader out of view and verifies the address be
   assert.doesNotMatch(page, /<dialog|app\.mjs|id="reader"/u);
   assert.equal(node("register-form").hidden, false);
   assert.equal(node("code-form").hidden, true);
+  const visibility = nodes.get("signup-show-password");
+  await visibility.dispatch("click");
+  assert.equal(node("register-password").type, "text");
+  await visibility.dispatch("click");
+  assert.equal(node("register-password").type, "password");
   assert.equal(nodes.get("signup-sign-in").href, `/beta/login?ref=FIXTURE&order=${order}&next=billing`);
   node("register-email").value = address;
   node("register-password").value = passphrase;
@@ -101,6 +108,29 @@ test("already signed-in visitors only continue to known locations in the current
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(beta.destinations, ["/beta/"]);
   assert.deepEqual(live.destinations, ["/"]);
-  assert.equal(feedback.nodes.get("signup-sign-in").href, "/beta/?sign-in=feedback");
+  assert.equal(feedback.nodes.get("signup-sign-in").href, "/beta/login?next=feedback");
   assert.deepEqual(feedback.destinations, ["/beta/support"]);
+});
+
+test("direct login offers account recovery and preserves an allowlisted return target", async () => {
+  const {node, calls, destinations, nodes, timers} = fixture({pathname: "/beta/login", search: "?next=feedback"});
+  assert.equal(node("login-form").hidden, false);
+  assert.equal(node("register-form").hidden, true);
+  assert.equal(nodes.get("signup-sign-in").href, "/beta/signup?next=feedback");
+  node("email").value = address;
+  await node("show-forgot").dispatch("click");
+  assert.equal(node("forgot-email").value, address);
+  await node("forgot-form").dispatch("submit");
+  assert.deepEqual(calls.at(-1), {action: "forgot", body: {email: address}});
+  timers.values().next().value();
+  await node("resend-reset").dispatch("click");
+  assert.deepEqual(calls.at(-1), {action: "resend", body: {challenge: "reset-initial", email: address}});
+  node("reset-code").value = "123456"; node("reset-password").value = passphrase;
+  await node("reset-form").dispatch("submit");
+  assert.equal(node("reset-password").value, "");
+  assert.deepEqual(calls.at(-1), {action: "reset", body: {challenge: "replacement", code: "123456", password: passphrase}});
+  assert.match(node("account-status").textContent, /Password changed/);
+  node("password").value = passphrase;
+  await node("login-form").dispatch("submit");
+  assert.deepEqual(destinations, ["/beta/support"]);
 });

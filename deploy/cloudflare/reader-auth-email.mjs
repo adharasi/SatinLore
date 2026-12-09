@@ -9,6 +9,10 @@ async function hmac(key, value) {
 
 /** Send a single transactional message via the regional SES v2 endpoint using SigV4. */
 export async function sendReaderCode(config, recipient, code, purpose, fetcher = fetch) {
+  if (config.service) {
+    await config.service.sendCode(recipient, code, purpose);
+    return;
+  }
   const { region, from, accessKey, secretKey, sessionToken } = config;
   const host = `email.${region}.amazonaws.com`;
   const path = "/v2/email/outbound-emails";

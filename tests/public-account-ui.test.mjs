@@ -51,7 +51,7 @@ for (const basePath of ["", "/beta"]) test(`the reader sign-in and signup link r
   await node("public-login-form").dispatch("submit");
   assert.deepEqual(accountRequests, [`${basePath}/api/auth/login`]);
   assert.deepEqual(destinations, [`${basePath}/billing?ref=FIXTURE`]);
-  assert.deepEqual(node("reader-support-links").children.map(link => link.href), basePath ? ["/beta/simulator"] : []);
+  assert.deepEqual(node("reader-support-links").children.map(link => link.href), []);
 });
 
 test("guest reading, password sign-in and password recovery preserve the reader", async t => {
@@ -143,34 +143,17 @@ test("guest reading, password sign-in and password recovery preserve the reader"
   assert.deepEqual(app.errors, []);
 });
 
-test("the hosted launch fallback is physical-only and the scoped beta can only play privately", async t => {
+test("hosted and beta launch accounts can only connect to real devices", async t => {
   const live = workspace({hosted: true, readerMode: "live"});
-  const beta = workspace({hosted: true, readerMode: "beta"});
-  t.after(() => { live.destroy(); beta.destroy(); });
-  await Promise.all([live.settle(), beta.settle()]);
-  assert.equal(live.read("latest.mode"), "lovense");
-  assert.equal(live.read("controller.sim"), undefined);
-  assert.equal(live.nodes.get("empty-practice").hidden, true);
-  assert.equal(beta.read("latest.mode"), "simulator");
-  assert.equal(beta.nodes.get("empty-practice").hidden, false);
-  assert.match(beta.nodes.get("message").textContent, /Choose Simulator/);
-  assert.doesNotMatch(beta.nodes.get("message").textContent, /connect a toy/);
-  await beta.click("empty-practice");
-  assert.equal(beta.nodes.get("practice-story-dialog").open, true);
-  await beta.click("practice-story-close");
-  assert.equal(beta.read("hostedAnalysis"), false);
-  await assert.rejects(beta.read('controller.beginConnection({mode: "lovense"})'), /supported toy and connection/);
-  beta.read('localStorageAdapter.setItem("example", "only in beta")');
-  assert.equal(beta.preferenceValues.get("beta.example"), "only in beta");
-  assert.equal(beta.preferenceValues.has("example"), false);
-  await beta.add();
-  await beta.click("connect");
-  await beta.click("start");
-  await beta.click("confirm-start");
-  await beta.settle();
-  assert.equal(beta.read("latest.running"), true);
-  await beta.click("stop");
-  assert.equal(beta.read("latest.running"), false);
+  const preview = workspace({hosted: true, publicAuth: true, basePath: "/beta"});
+  t.after(() => { live.destroy(); preview.destroy(); });
+  for (const app of [live, preview]) {
+    await app.settle();
+    assert.equal(app.read("latest.mode"), "lovense");
+    assert.equal(app.read("controller.sim"), undefined);
+    assert.equal(app.nodes.get("empty-practice").hidden, true);
+    assert.equal(app.nodes.get("reader-support-links").children.length, 0);
+  }
 });
 
 test("closing an account form clears the password and ignores an earlier response", async t => {

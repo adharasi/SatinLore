@@ -23,7 +23,7 @@ const BETA_ONLY_ROUTES = new Set(["/simulator-lab", "/simulation.html", "/static
   "/static/devices/profile-simulator.mjs", "/static/devices/reader-beta-device.mjs", "/static/playback/controller.mjs",
   "/static/reader/beta-toolkit.mjs", "/static/reader/simulator-view.mjs", "/static/reader/practice-stories.mjs",
   "/static/reader/beta-recording.mjs", "/static/reader/beta-recording.css", "/static/reader/beta-stories.mjs"]);
-const PUBLIC_ACCOUNT_ROUTES = new Set(["/signup", "/signup.html", "/billing", "/billing.html", "/billing-admin.html", "/billing-admin/app.mjs"]);
+const PUBLIC_ACCOUNT_ROUTES = new Set(["/login", "/signup", "/signup.html", "/billing", "/billing.html", "/billing-admin.html", "/billing-admin/app.mjs"]);
 const { privateKey, publicKey } = await generateKeyPair("RS256");
 const otherKeys = await generateKeyPair("RS256");
 const publicJwk = { ...await exportJWK(publicKey), kid: "synthetic-key", alg: "RS256" };
@@ -171,73 +171,28 @@ test("the authenticated access probe exposes only expiry in milliseconds and lab
   assert.equal(response.headers.get("Cache-Control"), "no-store");
   assert.deepEqual(await (await f.worker.fetch(request("/api/health", jwt), f.env)).json(), { status: "ok", device_mode: "lovense", beta_ready: false });
   const betaHealth = await f.worker.fetch(request("/api/health", jwt, {origin: "https://beta.satinlore.com"}), f.env);
-  assert.deepEqual(await betaHealth.json(), { status: "ok", device_mode: "simulator", beta_ready: false });
+  assert.deepEqual(await betaHealth.json(), { status: "ok", device_mode: "lovense", beta_ready: false });
   assert.equal(f.reads.length, 0);
   assert.equal((await f.worker.fetch(request("/api/access"), f.env)).status, 403);
 });
 
-test("app beta requires its own signed Access audience for the page, modules and playback probe", async () => {
-  const f = fixture();
-  const aud = "b".repeat(64), legacyAud = "c".repeat(64), email = "tester@example.test";
-  const env = {...f.env, APP_BETA_ACCESS_AUD: aud, BETA_ACCESS_AUD: legacyAud, BETA_TESTER_EMAILS: email,
-    PUBLIC_READER_ENABLED: "true", PUBLIC_READER_OTP_KEY: "ba".repeat(32),
-    PUBLIC_READER_AUTH: {idFromName() {}, get() {}}, READER_ACCOUNTS: {idFromName() {}, get() {}},
-    AUTH_SES_REGION: "eu-west-2", AUTH_SES_FROM_EMAIL: "reader@example.test", AUTH_SES_ACCESS_KEY_ID: "X".repeat(20),
-    AUTH_SES_SECRET_ACCESS_KEY: "X".repeat(40)};
-  const expires = Math.floor(Date.now() / 1000) + 120;
-  const tester = await token({ aud, email, exp: expires }), founder = await token({ aud });
-  const rejected = [undefined, await token(), await token({aud: legacyAud, email}),
-    await token({aud, email: "other@example.test"}), await token({aud: [aud, ENV.ACCESS_AUD]}),
-    await token({aud, email, exp: expires - 180})];
-  for (const path of ["/beta", "/beta/", "/beta/simulator-lab", "/beta/static/reader/beta-toolkit.mjs", "/beta/api/access"]) {
-    for (const jwt of rejected) {
-      assert.equal((await f.worker.fetch(request(path, jwt, {headers: {Cookie: "synthetic=public-session"}}), env)).status, 403, path);
+test("the production Worker never falls back to its old simulator on beta or static paths", async () => {
+  const f = fixture(), jwt = await token(), betaTester = await token({aud: "b".repeat(64)});
+  const env = {...f.env, APP_BETA_ACCESS_AUD: "b".repeat(64)};
+  for (const path of ["/beta", "/beta/", "/beta/simulator", "/beta/simulator-lab", "/beta/api/access",
+    "/beta/static/reader/beta-toolkit.mjs", "/simulator", ...BETA_ONLY_ROUTES]) {
+    for (const assertion of [undefined, jwt, betaTester]) {
+      assert.equal((await f.worker.fetch(request(path, assertion), env)).status, 404, path);
     }
   }
   assert.equal(f.reads.length, 0);
-  for (const value of [undefined, ENV.ACCESS_AUD, legacyAud, "placeholder"]) {
-    assert.equal((await f.worker.fetch(request("/beta", tester), {...env, APP_BETA_ACCESS_AUD: value})).status, 503);
+  for (const origin of [ORIGIN, "https://beta.satinlore.com"]) {
+    const html = await (await f.worker.fetch(request("/", jwt, {origin}), env)).text();
+    assert.match(html, /name="satinlore-reader-mode" content="live"/);
+    for (const path of ["/simulator-lab", "/simulation.html", "/static/reader/beta-toolkit.mjs", "/static/devices/profile-simulator.mjs"]) {
+      assert.equal((await f.worker.fetch(request(path, jwt, {origin}), env)).status, 404, path);
+    }
   }
-
-  for (const path of ["/beta", "/beta/", "/beta/simulator-lab"]) {
-    const page = await f.worker.fetch(request(path, tester), env);
-    assert.equal(page.status, 200, path);
-    assert.equal(page.headers.get("Cache-Control"), "no-store");
-    assert.match(page.headers.get("Content-Security-Policy"), /frame-src 'none';/);
-    const html = await page.text();
-    assert.match(html, /name="satinlore-reader-mode" content="beta"/);
-    assert.match(html, /src="\/beta\/static\/app\.mjs"/);
-    assert.match(html, /href="\/beta"/);
-    assert.doesNotMatch(html, /satinlore-public-auth/);
-  }
-  const module = await f.worker.fetch(request("/beta/static/reader/beta-toolkit.mjs?ignored=1", tester, {headers: {Cookie:"private=synthetic"}}), env);
-  assert.equal(module.status, 200);
-  assert.equal(f.reads.at(-1).url, ORIGIN + "/static/reader/beta-toolkit.mjs");
-  assert.equal(f.reads.at(-1).headers.get("Cookie"), null);
-  assert.equal(f.reads.at(-1).headers.get("Cf-Access-Jwt-Assertion"), null);
-  const access = await f.worker.fetch(request("/beta/api/access", tester), env);
-  assert.deepEqual(await access.json(), {authenticated: true, expiresAt: expires * 1000});
-  const head = await f.worker.fetch(request("/beta", founder, {method: "HEAD"}), env);
-  assert.equal(head.status, 200);
-  assert.equal(await head.text(), "");
-  assert.equal((await f.worker.fetch(request("/beta/api/access", tester, {method: "POST"}), env)).status, 405);
-  for (const path of ["/beta/api/access?extra=1", "/beta/admin", "/beta/api/lovense/session", "/beta/api/billing-admin", "/beta/api/beta/recordings", "/beta/static/beta-admin.mjs", "/beta/.env"]) {
-    assert.equal((await f.worker.fetch(request(path, founder), env)).status, 404, path);
-  }
-
-  for (const path of BETA_ONLY_ROUTES) {
-    assert.equal((await f.worker.fetch(request(path, founder), env)).status, 404, path);
-    assert.equal((await f.worker.fetch(request(path), env)).status, 404, path);
-  }
-  const publicReader = await (await f.worker.fetch(request("/"), env)).text();
-  assert.match(publicReader, /name="satinlore-reader-mode" content="live"/);
-  assert.match(publicReader, /satinlore-public-auth/);
-  assert.match(publicReader, /src="\/static\/app\.mjs"/);
-  const privateReader = await (await f.worker.fetch(request("/", await token()), {...env, PUBLIC_READER_ENABLED: "false"})).text();
-  assert.match(privateReader, /name="satinlore-reader-mode" content="live"/);
-  assert.doesNotMatch(privateReader, /satinlore-public-auth/);
-  assert.equal((await f.worker.fetch(request("/", tester, {origin: "https://beta.satinlore.com"}), env)).status, 403);
-  assert.equal((await f.worker.fetch(request("/simulator-lab", await token({aud: legacyAud, email}), {origin: "https://beta.satinlore.com"}), env)).status, 200);
 });
 
 test("unavailable asset bindings and asset-service errors cannot serve an unprotected fallback", async () => {

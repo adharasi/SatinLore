@@ -7,6 +7,9 @@ import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { createPrivateAppWorker } from "../deploy/cloudflare/worker.mjs";
 
+import { publicReaderConfiguration } from "../deploy/cloudflare/public-auth.mjs";
+import { sendReaderCode } from "../deploy/cloudflare/reader-auth-email.mjs";
+
 const origin = "https://app.satinlore.com";
 const beta = "https://beta.satinlore.com";
 const sesUrl = "https://email.eu-north-1.amazonaws.com/v2/email/outbound-emails";
@@ -51,6 +54,25 @@ function verifySesSignature(headers, text) {
   assert.equal(sent, "AWS4-HMAC-SHA256 Credential=" + settings.AUTH_SES_ACCESS_KEY_ID + "/" + scope +
     ", SignedHeaders=" + names.join(";") + ", Signature=" + signature);
 }
+
+test("production mail RPC passes only the code, recipient and purpose and propagates failures once", async () => {
+  const delivery = [];
+  const service = { async sendCode(...args) {
+    delivery.push(args);
+    if (args[2] === "reset") throw new Error("unavailable");
+  } };
+  const namespace = { idFromName() {}, get() {} };
+  const env = { ...settings, PUBLIC_READER_AUTH: namespace, READER_ACCOUNTS: namespace, AUTH_MAILER: service };
+  assert.equal(publicReaderConfiguration(env).email.service, undefined, "direct SES configuration takes priority");
+  delete env.AUTH_SES_SECRET_ACCESS_KEY;
+  assert.equal(publicReaderConfiguration(env), null, "incomplete credentials fail closed");
+  delete env.AUTH_SES_ACCESS_KEY_ID;
+  assert.equal(publicReaderConfiguration({ ...env, BETA_PREVIEW_PREFIX: "/beta" }), null, "beta must use its own sender");
+  const config = publicReaderConfiguration(env).email;
+  await sendReaderCode(config, "reader@example.test", "123456", "verify");
+  await assert.rejects(sendReaderCode(config, "reader@example.test", "654321", "reset"), /unavailable/);
+  assert.deepEqual(delivery, [["reader@example.test", "123456", "verify"], ["reader@example.test", "654321", "reset"]]);
+});
 
 test("public email is opt-in and missing auth configuration fails closed", async () => {
   const worker = createPrivateAppWorker();
@@ -194,10 +216,11 @@ test("password registration, verification, login and recovery run on SQLite with
   const code = outbound[0].code;
   assert.match(outbound[0].subject, /email verification/);
   const absent = await login("absent@example.test");
-  const unverified = await login("founder@example.test");
   assert.equal(absent.status, 401);
+  const absentError = await absent.json();
+  const unverified = await login("founder@example.test");
   assert.equal(unverified.status, 401);
-  assert.deepEqual(await absent.json(), await unverified.json());
+  assert.deepEqual(absentError, await unverified.json());
   const wrong = code === "000000" ? "111111" : "000000";
   assert.equal((await verify(challenge, wrong)).status, 401);
   const limited = await send("founder@example.test");

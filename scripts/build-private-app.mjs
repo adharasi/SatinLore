@@ -23,7 +23,12 @@ if (!/^[a-f0-9]{40}$/.test(revision)) revision = "local";
 
 // Read and validate the entire bundle before replacing a previous output.
 for (const [source, target] of entries) {
-  let content = await readFile(resolve(SOURCE, source), "utf8");
+  const file = resolve(SOURCE, source);
+  if (/\.(webp|woff)$/u.test(source)) {
+    assets.push([target.slice(1), await readFile(file)]);
+    continue;
+  }
+  let content = await readFile(file, "utf8");
   if (source === "device-bridge.html") {
     // Opaque iframes cannot authenticate module subrequests with Access cookies.
     // Bundle only trusted connection code into its authenticated document instead.

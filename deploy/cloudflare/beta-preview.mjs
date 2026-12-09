@@ -9,12 +9,10 @@ import { createPrivateAppWorker, privateAppConfiguration, verifyFounder } from "
 export { PrivateFeedback, ReaderAccount, SceneAnalysisBudget, PublicReaderAuth, SatinLoreCommerce, LaunchUsage } from "./worker.mjs";
 
 const PREFIX = "/beta";
-const SIMULATOR = `${PREFIX}/simulator`;
 const SESSION = `${BETA_READER_COOKIE}=`;
 const SESSION_VALUE = /^[a-f0-9]{64}$/u;
 const SESSION_COOKIE = /^(?:[a-f0-9]{64})?; Path=\/beta; Secure; HttpOnly; SameSite=Lax(?:; Max-Age=\d+)?$/u;
 const STATIC_PATHS = PRIVATE_ASSET_PATHS.filter(path => path.startsWith("/static/") && !path.startsWith("/static/beta-admin"));
-const SIMULATOR_STATIC = new Set(STATIC_PATHS.filter(path => !path.startsWith("/static/billing")));
 const APP_STATIC = new Set(STATIC_PATHS.filter(path => !BETA_ONLY_ASSET_PATHS.includes(path)));
 const ADMIN_DOCUMENTS = new Set(["/billing-admin", "/billing-admin.html", "/billing-admin/app.mjs"]);
 const APP_PATHS = new Set([
@@ -24,14 +22,6 @@ const APP_PATHS = new Set([
   "/api/scene-analysis", "/api/lovense/status", "/api/lovense/session", LAUNCH_USAGE_PATH, ...ACCOUNT_ROUTES,
   ...["plans", "quote", "checkout", "order", "subscription", "cancel-subscription"].map(path => `${BILLING_API}/${path}`),
 ]);
-
-function simulatorPath(path) {
-  if (path === SIMULATOR || path === `${SIMULATOR}/`) return PREFIX;
-  if (path === `${PREFIX}/simulator-lab`) return `${PREFIX}/simulator-lab`;
-  if (path === `${SIMULATOR}/api/access`) return `${PREFIX}/api/access`;
-  const asset = path.slice(SIMULATOR.length);
-  return path.startsWith(`${SIMULATOR}/static/`) && SIMULATOR_STATIC.has(asset) ? `${PREFIX}${asset}` : null;
-}
 
 function delegateRequest(request, url, path, { webhook = false } = {}) {
   const headers = new Headers(request.headers);
@@ -94,9 +84,8 @@ export function createBetaPreviewWorker(options = {}) {
 
       const path = pathname.slice(PREFIX.length) || "/";
       const webhook = path === STRIPE_WEBHOOK_PATH;
-      const simulator = simulatorPath(pathname);
       const admin = ADMIN_DOCUMENTS.has(path) || path === BILLING_ADMIN_API || path.startsWith(`${BILLING_ADMIN_API}/`);
-      if (!webhook && !simulator && !admin && !APP_PATHS.has(path) && !APP_STATIC.has(path) &&
+      if (!webhook && !admin && !APP_PATHS.has(path) && !APP_STATIC.has(path) &&
           !/^\/api\/auth\/[a-z-]+$/u.test(path)) return unavailable(request, 404, "Not found.");
       const config = privateAppConfiguration(env, APP_ORIGIN, { appBeta: true });
       if (!config) return unavailable(request, 503, "Beta testing is temporarily unavailable.");
@@ -112,7 +101,7 @@ export function createBetaPreviewWorker(options = {}) {
         if (pathname === PREFIX && ["GET", "HEAD"].includes(request.method)) {
           return previewResponse(new Response(null, { status: 302, headers: { Location: `${PREFIX}/${url.search}` } }), request);
         }
-        if (!simulator && !admin && env.PUBLIC_READER_ENABLED !== "true") {
+        if (!admin && env.PUBLIC_READER_ENABLED !== "true") {
           return unavailable(request, 503, "Beta account sign-in is temporarily unavailable.");
         }
       }
@@ -121,8 +110,8 @@ export function createBetaPreviewWorker(options = {}) {
       // Inherited email, billing and optional beta AI flags remain operator-controlled.
       const { OPENAI_API_KEY, ...bindings } = env;
       const stage = { ...bindings, BETA_PREVIEW_PREFIX: PREFIX, LAUNCH_PAYMENT_PROVIDER: "stripe", STRIPE_MODE: "test" };
-      if (!simulator) stage.ACCESS_AUD = config.audience;
-      const delegated = delegateRequest(request, url, simulator ?? path, { webhook });
+      stage.ACCESS_AUD = config.audience;
+      const delegated = delegateRequest(request, url, path, { webhook });
       return previewResponse(await app.fetch(delegated, stage, ctx), request, { base: delegated.url, webhook });
     },
   };

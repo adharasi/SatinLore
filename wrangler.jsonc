@@ -18,6 +18,9 @@
     "run_worker_first": true,
     "not_found_handling": "none"
   },
+  "services": [
+    { "binding": "AUTH_MAILER", "service": "satinlore-website", "entrypoint": "ReaderAuthMailer" }
+  ],
   "observability": { "enabled": false },
   "durable_objects": {
     "bindings": [
@@ -40,6 +43,8 @@
     { "tag": "v6", "new_sqlite_classes": ["SatinLoreCommerce", "LaunchUsage"] }
   ],
   "vars": {
+    "PUBLIC_READER_ENABLED": "true",
+    "LAUNCH_BILLING_ENABLED": "false",
     "PUBLIC_APP_ORIGIN": "https://app.satinlore.com",
     "LAUNCH_PAYMENT_PROVIDER": "stripe",
     "LAUNCH_AI_COST_METERING_ENABLED": "true",

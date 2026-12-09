@@ -14,10 +14,6 @@ export function appPath(path, document = globalThis.document) {
 
 export const appFetch = (path, options) => fetch(appPath(path), options);
 
-export function simulatorBasePath(document = globalThis.document) {
-  return document?.querySelector?.('meta[name="satinlore-simulator-path"]')?.content === "/beta/simulator" ? "/beta/simulator" : "/beta";
-}
-
 export class HostedAccessGuard {
   constructor({request = options => appFetch("/api/access", options), now = () => Date.now(),
     setTimer = (callback, delay) => setTimeout(callback, delay), clearTimer = id => clearTimeout(id),

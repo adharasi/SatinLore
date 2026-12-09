@@ -143,7 +143,7 @@ test("production or duplicated browser cookies cannot authenticate a beta reader
   assert.equal(auth.length, 1);
 });
 
-test("only beta founders see billing admin, while testers can still open the simulator and lab", async () => {
+test("only beta founders see billing admin and retired simulator routes return 404", async () => {
   const { request, reads } = fixture();
   const tester = await assertion(TESTER);
   const founder = await assertion(FOUNDER);
@@ -151,18 +151,12 @@ test("only beta founders see billing admin, while testers can still open the sim
     assert.equal((await request(path, { token: tester })).status, 403);
   }
   assert.equal((await request("/beta/billing-admin", { token: founder })).status, 200);
-  const simulator = await request("/beta/simulator", { token: tester });
-  assert.equal(simulator.status, 200);
-  assert.match(await simulator.text(), /<head><meta name="satinlore-simulator-path" content="\/beta\/simulator"><script src="\/beta\/simulator\/static\/app\.mjs"/u);
-  assert.equal((await request("/beta/simulator-lab", { token: tester })).status, 200);
-  assert.equal((await request("/beta/simulator/static/simulation.mjs", { token: tester })).status, 200);
-  assert.equal((await request("/beta/static/simulation.mjs", { token: tester })).status, 404);
-  assert.equal((await request("/beta/simulator/static/billing.mjs", { token: tester })).status, 404);
-  const probe = await request("/beta/simulator/api/access", { token: tester });
-  assert.equal((await probe.json()).authenticated, true);
-  assert.deepEqual(reads.map(request => new URL(request.url).pathname), [
-    "/billing-admin.html", "/index.html", "/simulation.html", "/static/simulation.mjs",
-  ]);
+  for (const path of ["/beta/simulator", "/beta/simulator/", "/beta/simulator-lab", "/beta/simulation.html",
+    "/beta/simulator/static/simulation.mjs", "/beta/static/simulation.mjs", "/beta/simulator/api/access",
+    "/beta/static/reader/beta-toolkit.mjs", "/beta/static/devices/profile-simulator.mjs"]) {
+    assert.equal((await request(path, { token: tester })).status, 404, path);
+  }
+  assert.deepEqual(reads.map(request => new URL(request.url).pathname), ["/billing-admin.html"]);
 });
 
 function stripeRequest(livemode, { secret = WEBHOOK_SECRET } = {}) {

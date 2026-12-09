@@ -257,16 +257,17 @@ try {
   await page.getByRole("link", {name: "Back to the reader"}).click();
   await expect(page.locator("#public-account")).toBeVisible();
   const onboarding = page.locator("#experience-dialog");
-  if (await onboarding.isVisible()) await page.locator("#experience-later").click();
+  await expect(onboarding).toBeVisible();
+  await page.locator("#experience-later").click();
+  await expect(onboarding).toBeHidden();
   await expect(page.locator("body")).not.toContainText(/simulat[eo]/i, {useInnerText: true});
-  const privatePaths = ["/beta", "/beta/simulator-lab", "/simulator-lab"];
-  const publicStatuses = await page.evaluate(async paths => Promise.all(paths.map(async path => (await fetch(path)).status)), privatePaths);
-  assert.deepEqual(publicStatuses, [403, 403, 404]);
+  const retiredPaths = ["/beta", "/beta/simulator", "/beta/simulator-lab", "/simulator-lab", "/static/simulation.mjs"];
   const beta = await context({accessAssertion: tester});
-  assert.equal((await beta.page.goto(app + "/beta"))?.status(), 200);
-  await expect(beta.page.locator("#empty-practice")).toBeVisible();
-  assert.equal((await beta.page.goto(app + "/beta/simulator-lab"))?.status(), 200);
-  await expect(beta.page.getByRole("heading", {name: "One simulated device."})).toBeVisible();
+  await beta.page.goto(app);
+  for (const profile of [page, beta.page]) {
+    const statuses = await profile.evaluate(paths => Promise.all(paths.map(async path => (await fetch(path)).status)), retiredPaths);
+    assert.deepEqual(statuses, retiredPaths.map(() => 404));
+  }
   await page.locator("#public-account").click();
   await page.locator("#public-show-change-password").click();
   await page.locator("#public-current-password").fill(password);

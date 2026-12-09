@@ -182,10 +182,11 @@ test("signup serves its own document and account aliases carry only safe billing
   assert.equal(head.status, 200);
   assert.equal(head.body, null);
   const signIn = await request(`/login?order=${order}&ref=bad%2Fcode&next=%2F%2Fexample.test`);
-  assert.equal(signIn.status, 303);
-  assert.equal(signIn.headers.get("Location"), `/?signin=1&order=${order}&next=billing`);
-  assert.equal((await request("/login?next=billing", { method: "HEAD" })).headers.get("Location"), "/?signin=1&next=billing");
-  assert.equal((await request("/login?next=https%3A%2F%2Fexample.test&order=wrong")).headers.get("Location"), "/?signin=1");
+  assert.equal(signIn.status, 200);
+  assert.equal(signIn.headers.get("Location"), null);
+  assert.equal(await signIn.text(), "/signup.html");
+  assert.equal((await request("/login?next=billing", { method: "HEAD" })).status, 200);
+  assert.equal((await request("/login", { body: {} })).status, 404);
   assert.equal((await request("/signup", { body: {} })).status, 404);
   assert.equal((await request("/signup.html")).status, 404);
   assert.equal((await request("/signup", { host: beta })).status, 404);

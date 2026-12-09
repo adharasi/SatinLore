@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {appPath, HostedAccessGuard, simulatorBasePath} from "../app/static/access.mjs";
+import {appPath, HostedAccessGuard} from "../app/static/access.mjs";
 
 function deferred() {
   let resolve, reject;
@@ -63,8 +63,6 @@ test("beta routes honor exact server markers and leave external destinations alo
   assert.equal(appPath("/api/access", document("base-path", "/beta/")), "/api/access");
   assert.equal(appPath("https://checkout.stripe.com/c/pay/fixture", beta), "https://checkout.stripe.com/c/pay/fixture");
   assert.equal(appPath("//checkout.stripe.com/c/pay/fixture", beta), "//checkout.stripe.com/c/pay/fixture");
-  assert.equal(simulatorBasePath(document("simulator-path", "/beta/simulator")), "/beta/simulator");
-  assert.equal(simulatorBasePath(beta), "/beta");
 });
 
 test("access denial, redirects, invalid expiry and network failures block Start without leaking errors", async () => {

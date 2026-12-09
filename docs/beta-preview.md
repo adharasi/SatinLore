@@ -7,8 +7,6 @@ Deploy the reader branch `launch/accounts-usage-commerce` to the separate `satin
 | [app.satinlore.com/beta/](https://app.satinlore.com/beta/) | Private preview of the launch reader, with separate registrations, sessions, saved stories, Stripe objects and usage ledgers |
 | [app.satinlore.com/beta/billing](https://app.satinlore.com/beta/billing) | Sandbox plans, checkout, order status, portal and usage |
 | [app.satinlore.com/beta/billing-admin](https://app.satinlore.com/beta/billing-admin) | Founder-only sandbox billing admin |
-| [app.satinlore.com/beta/simulator](https://app.satinlore.com/beta/simulator) | Device simulator for approved testers |
-| [app.satinlore.com/beta/simulator-lab](https://app.satinlore.com/beta/simulator-lab) | Simulator scenarios and fault testing |
 | [app.satinlore.com/alpha](https://app.satinlore.com/alpha) and [beta.satinlore.com](https://beta.satinlore.com/) | Existing Alpha and recording programmes |
 | [app.satinlore.com](https://app.satinlore.com/) and [satinlore.com](https://satinlore.com/) | Production reader and homepage on `main` |
 
@@ -95,10 +93,10 @@ By default, sandbox checkout grants beta credits and paid provider calls are pau
 
 Check that an unfunded reader can't request paid analysis. Use a funded beta reader and a short neutral passage, select **Nocturne**, and verify one successful analysis reduces credits by measured provider cost. Compare the beta usage screen with project activity. Switch off `BETA_OPENAI_ENABLED` when finished. Use the offline meter tests for cap, retry, and uncertain settlement scenarios.
 
-For a physical pairing test, add beta `LOVENSE_DEVELOPER_TOKEN` and a separate 64-character hex `LOVENSE_UID_SECRET` as Secrets, plus `LOVENSE_PLATFORM` as Text using the registered website name. Follow the [Lovense setup and device checks](../deploy/cloudflare/README.md) with a compatible device you control. Test pairing, Pause, Stop and disconnect. Run the simulator tests from [the beta lab](https://app.satinlore.com/beta/simulator-lab).
+For a physical pairing test, add beta `LOVENSE_DEVELOPER_TOKEN` and a separate 64-character hex `LOVENSE_UID_SECRET` as Secrets, plus `LOVENSE_PLATFORM` as Text using the registered website name. Follow the [Lovense setup and device checks](../deploy/cloudflare/README.md) with a compatible device you control. Test pairing, Pause, Stop and disconnect. Run simulated transport checks locally with the test suite.
 
 ## 6. Accept the candidate and merge
 
 1. Run the local checks from [the launch rollout](launch-rollout.md#local-checks) and record `git rev-parse HEAD` for the deployed beta candidate. Check the registration, billing, metering, admin and physical tests above. Check the separate [marketing homepage draft](https://github.com/adharasi/satinlore-website/blob/launch/accounts-usage-commerce/docs/launch-homepage.md) using its own preview instructions before publishing it.
 2. Open or update a PR from `launch/accounts-usage-commerce` into `main` for the reader when those tests pass. Merge, then follow the production launch steps with the production variables, bindings and merchant settings. Keep the two beta routes on the beta Worker to test future branches.
-3. To pause beta purchases, set `LAUNCH_BILLING_ENABLED=false` on the beta Worker and keep its sandbox webhook enabled for unsettled events. To take this launch preview offline, remove its two Workers routes after its sandbox events settle. Keep Access in place for `/beta` and `/beta/*`. Any enabled simulator fallback is then served by the production revision.
+3. To pause beta purchases, set `LAUNCH_BILLING_ENABLED=false` on the beta Worker and keep its sandbox webhook enabled for unsettled events. To take this launch preview offline, remove its two Workers routes after its sandbox events settle. Keep Access in place for `/beta` and `/beta/*`. The production Worker returns 404 for these paths when the beta deployment is detached.

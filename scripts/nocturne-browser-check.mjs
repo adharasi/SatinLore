@@ -1,4 +1,4 @@
-// Real Chromium and the packaged reader, with a synthetic same-origin service.
+// Real Chromium and the local simulation edition, with a synthetic same-origin analysis service.
 // No private stories, provider credentials, external calls or physical devices.
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
@@ -80,8 +80,14 @@ async function testPage() {
     if (!/^(?:index\.html|static\/[A-Za-z0-9_.\/-]+)$/.test(file) || file.includes("..")) {
       return route.fulfill({status: 404, body: "Fixture route missing"});
     }
-    const path = new URL("../dist/private-app/" + file, import.meta.url);
-    return route.fulfill({contentType: mime[file.split(".").at(-1)], body: await readFile(path)});
+    // The production bundle omits simulation modules. Exercise them from the
+    // local application while routing every synthetic service request above.
+    const path = new URL("../app/static/" + file.replace(/^static\//u, ""), import.meta.url);
+    let body = await readFile(path, "utf8");
+    if (file === "index.html") {
+      body = body.replace("</head>", '<meta name="satinlore-hosted-access" content="true"></head>');
+    }
+    return route.fulfill({contentType: mime[file.split(".").at(-1)], body});
   });
   await page.goto(origin + "/");
   await page.locator("#draft-title").fill(title);

@@ -6,7 +6,8 @@ import {createStoryId} from "./reader/identity.mjs";
 import {ReaderModel} from "./reader/model.mjs";
 import {LIBRARY_KEY, StoryStore, MAX_STORY_DESCRIPTION, MAX_STORY_TITLE} from "./reader/storage.mjs";
 import {isReadingJump, selectReadingParagraph} from "./reader/position.mjs";
-import {appBasePath, appFetch, appPath, HostedAccessGuard, simulatorBasePath} from "./access.mjs";
+import {localReaderTools} from "./reader/edition.mjs";
+import {appBasePath, appFetch, appPath, HostedAccessGuard} from "./access.mjs";
 import {selectLibraryStories, storyMetadata, renderStoryTabs} from "./reader/library-view.mjs";
 import {BackupImporter, serializeBackup, downloadBackup} from "./reader/backup.mjs";
 import {ReaderPreferences} from "./reader/preferences.mjs";
@@ -26,18 +27,17 @@ import {storyToyRecommendation} from "./reader/toy-recommendations.mjs";
 const $ = id => document.getElementById(id);
 const publicMode = document.querySelector('meta[name="satinlore-public-auth"]')?.content === "true";
 const readerMode = document.querySelector('meta[name="satinlore-reader-mode"]')?.content;
-const liveReader = publicMode || readerMode === "live";
-const scopedBeta = !liveReader && readerMode === "beta";
+const liveReader = !localReaderTools || publicMode || readerMode === "live";
 const preview = appBasePath() === "/beta";
-const betaTools = liveReader ? null : await import("./reader/beta-toolkit.mjs");
+const betaTools = liveReader ? null : localReaderTools;
 const practiceStories = betaTools?.PRACTICE_STORIES ?? [];
-const storageKey = key => `${preview ? "preview." : scopedBeta ? "beta." : ""}${key}`;
+const storageKey = key => `${preview ? "preview." : ""}${key}`;
 const storageAdapter = storage => ({
   getItem: key => window[storage].getItem(storageKey(key)),
   setItem: (key, value) => window[storage].setItem(storageKey(key), value),
   removeItem: key => window[storage].removeItem(storageKey(key)),
 });
-const localStorageAdapter = preview || scopedBeta ? storageAdapter("localStorage") : undefined;
+const localStorageAdapter = preview ? storageAdapter("localStorage") : undefined;
 const importer = new TextImporter();
 const store = new StoryStore({storage: localStorageAdapter});
 const folderStore = new FolderStore({store});
@@ -113,7 +113,7 @@ const experienceDialog = mountExperienceDialog({document,
   },
 });
 const hostedMode = publicMode || document.querySelector('meta[name="satinlore-hosted-access"]')?.content === "true";
-const hostedAnalysis = hostedMode && !scopedBeta;
+const hostedAnalysis = hostedMode;
 let nocturneReady = null, checkingNocturne = false, nocturneOperation = null;
 let nextStoryModel = "loom";
 let analysisPresentation = {model: null, generation: null, hasActivity: false};
@@ -603,8 +603,8 @@ function display(state = latest) {
   else if (!story) readiness = liveReader ? "Add a story or pair your toy." : "Add a story or open Toy setup.";
   else if (!story.model.analysisReady) readiness = story.model.analysisStatus === "error" ? "Analysis needs attention. Open Advanced in Reading controls and choose Analyse again." : "Preparing story suggestions. You can keep reading while you wait.";
   else if (nocturneOperation) readiness = "Nocturne is reviewing scene cues. Start is available when it finishes.";
-  else if (!state.connected) readiness = live ? "Choose Pair toy to connect through Lovense Remote." :
-    scopedBeta ? "Choose Simulator to try this story." : "Choose Simulator to try this story, or open Toy setup to connect your own toy.";
+  else if (!state.connected) readiness = live ? "Choose Pair toy to connect your toy." :
+    "Choose Simulator to try this story, or open Toy setup to connect your own toy.";
   else if (!navigator.locks) readiness = "Start needs browser Web Locks. Use a current browser over HTTPS or localhost; reading still works here.";
   else if (state.mode === "lovense" && state.canStart === false) readiness = state.reason || "Complete Toy setup and confirm the short connection test before Start.";
   else if (finished) readiness = "Story finished. Replay returns to the first section and asks you to confirm playback.";
@@ -690,7 +690,7 @@ function controlRecovery(state) {
 const previewBridge = preview ? new BridgeTransport({document, window, navigator, framePath: appPath("/device-bridge"),
   request: (path, options) => appFetch(path, {credentials: "same-origin", cache: "no-store", redirect: "error", ...options}),
 }) : null;
-const controller = new ReaderDeviceController({document, window, navigator, bridge: previewBridge, storyRhythms: true, createSimulation: betaTools?.createReaderSimulation, allowLive: !scopedBeta,
+const controller = new ReaderDeviceController({document, window, navigator, bridge: previewBridge, storyRhythms: true, createSimulation: betaTools?.createReaderSimulation, allowLive: true,
   independentRhythms: !hostedMode || window.location?.hostname === "app.satinlore.com",
   authorize: async () => !hostedMode || Boolean(await hostedAccess?.check({fresh: true}) && hasVerifiedAccess()),
   onSetupChange: state => { connection = state; setupFlow?.update({...latest, ...state, canStart: !$("start").disabled, readiness: $("start-help").textContent}); },
@@ -738,7 +738,7 @@ function renderStoryModel(story) {
       "Loom analyses the story on this browser.");
   $("model-practice-shortcut").hidden = liveReader || !story?.controlled;
   $("model-practice-shortcut").disabled = libraryMutation || story?.deleting;
-  $("nocturne-panel").hidden = scopedBeta || selected !== "nocturne" || !analysedStory;
+  $("nocturne-panel").hidden = selected !== "nocturne" || !analysedStory;
   $("nocturne-sign-in").hidden = !signInNeeded;
   $("nocturne-run").hidden = signInNeeded;
   $("nocturne-run").disabled = !hostedAnalysis || !story?.model.analysisReady || !hasVerifiedAccess() || busy || checkingNocturne || libraryMutation;
@@ -1583,9 +1583,9 @@ async function importStoryUrl() {
   catch (error) { text("url-import-status", error.message); return; }
   const link = $("open-source-link");
   if (link) { link.href = plan.url; link.textContent = plan.name === "This site" ? "Open original site" : `Open ${plan.name}`; link.hidden = false; }
-  if ($("paste-source-trigger")) $("paste-source-trigger").hidden = plan.automatic && !scopedBeta;
-  if (!plan.automatic || scopedBeta) {
-    text("url-import-status", scopedBeta && plan.automatic ? "Open the story and paste text you have permission to use." : plan.guidance);
+  if ($("paste-source-trigger")) $("paste-source-trigger").hidden = plan.automatic;
+  if (!plan.automatic) {
+    text("url-import-status", plan.guidance);
     // Keep the source openable without automatically opening a new tab.
     return;
   }
@@ -2470,19 +2470,12 @@ if (publicMode) {
   });
 }
 
-if (preview) {
-  const simulator = document.createElement("a");
-  simulator.href = appPath("/simulator"); simulator.textContent = "Test simulator";
-  $("reader-support-links").append(simulator);
-}
-
 // Local hardware checks stay available only in the local application.
 for (const link of document.querySelectorAll('a[href="/device-check"]')) link.hidden = hostedMode;
 if (hostedMode) {
   const accessStatus = $("access-status");
   hostedAccess = new HostedAccessGuard({
     allowGuest: publicMode,
-    ...(scopedBeta ? {request: options => fetch(`${simulatorBasePath()}/api/access`, options)} : {}),
     onChange: state => {
       hostedAccessReady = state.allowed;
       controller.setAuthorized?.(state.allowed, {
@@ -2515,7 +2508,7 @@ if (hostedMode) {
         const retry = document.createElement("button"); retry.type = "button"; retry.className = "quiet-control";
         retry.textContent = "Check sign-in again";
         retry.addEventListener("click", () => void hostedAccess.check());
-        const login = document.createElement("a"); login.href = scopedBeta ? simulatorBasePath() : appPath("/"); login.textContent = "Reload to sign in";
+        const login = document.createElement("a"); login.href = appPath("/"); login.textContent = "Reload to sign in";
         accessStatus.replaceChildren(explanation, retry, document.createTextNode(" "), login);
         accessStatus.hidden = false;
       }
@@ -2544,15 +2537,10 @@ applyReadingDefaults(currentExperience());
 text("reader-preferences-note", loadedPreferences.message);
 // These presentation modules consume snapshots; they never dispatch device commands.
 if (document.createElementNS) {
-  if (scopedBeta) {
-    text("about-reader-copy", "Use the simulator to check the reader controls.");
-    text("device-preview-heading", "Simulator controls");
-    $("choose-toy").title = "Set up the simulator";
-  }
   if (betaTools) {
     simulatorView = betaTools.createSimulatorView($("device-visual"), {document, window});
     const labLink = document.createElement("a");
-    labLink.href = scopedBeta ? "/beta/simulator-lab" : "/simulator-lab";
+    labLink.href = "/simulator-lab";
     labLink.target = "_blank"; labLink.rel = "noopener"; labLink.textContent = "Simulator scenarios";
     $("about-reader").append(labLink);
   }
@@ -2562,8 +2550,8 @@ if (document.createElementNS) {
   const mountSetup = betaTools?.createBetaSetupFlow ?? createSetupFlow;
   setupFlow = mountSetup({document, window, coachMount: $("setup-coach-mount"),
     enableCalibration: true,
-    quickSetup: liveReader || scopedBeta,
-    allowLive: !scopedBeta,
+    quickSetup: liveReader,
+    allowLive: true,
     onQuickTest: options => controller.quickTest(options),
     onConfirmQuickTest: () => controller.confirmQuickTest(),
     onOpenAdvanced: () => {
@@ -2601,7 +2589,7 @@ if (document.createElementNS) {
     onFinish: () => { openDraft(); setPanel("settings", true, {restore: false}); selectSettingsTab("reader"); },
   });
   connection = controller.setupSnapshot();
-  accountClient = new ReaderAccountClient({hosted:hostedMode && !scopedBeta, request: appFetch});
+  accountClient = new ReaderAccountClient({hosted:hostedMode, request: appFetch});
   if (publicMode && !publicSignedIn) accountClient.clear();
   accountWorkspace = mountAccountWorkspace({client:accountClient,document,welcomeMount:$("account-welcome"),settingsMount:$("account-settings-mount"),presetMount:$("preset-mount"),
     publicMode, allowSimulation: !liveReader, onSignIn: () => publicAccount?.open($("public-account")),
@@ -2638,14 +2626,15 @@ if (document.createElementNS) {
     },onResearchEvent:recordAllowedEvent,
   });
   if (!publicMode || publicSignedIn) void accountClient.load();
-  if (betaTools && window.location?.hostname === "beta.satinlore.com") {
+  if (window.location?.hostname === "beta.satinlore.com") {
+    const {createBetaRecorder, mountBetaRecording} = await import("./reader/beta-recording.mjs");
     const recordingStyles = document.createElement("link");
     recordingStyles.rel = "stylesheet"; recordingStyles.href = "/static/reader/beta-recording.css";
     document.head?.append(recordingStyles);
     $("beta-recording-mount").hidden = false;
-    betaRecorder = betaTools.createBetaRecorder({hostname: window.location.hostname});
+    betaRecorder = createBetaRecorder({hostname: window.location.hostname});
     $("beta-feedback-controls").hidden = !betaRecorder.snapshot().enabled;
-    betaTools.mountBetaRecording({mount: $("beta-recording-mount"), recorder: betaRecorder, document,
+    mountBetaRecording({mount: $("beta-recording-mount"), recorder: betaRecorder, document,
       context: () => ({mode: latest.mode === "lovense" ? "live" : "simulator", toy: latest.model || "none"})});
     let wasRecording = false;
     betaRecorder.subscribe(state => {

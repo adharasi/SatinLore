@@ -12,7 +12,7 @@ import {PlaybackController} from "../../app/static/playback/controller.mjs";
 import {createReaderSimulation} from "../../app/static/devices/reader-beta-device.mjs";
 import {ReaderDeviceController} from "../../app/static/devices/reader-device.mjs";
 import {BridgeTransport} from "../../app/static/devices/bridge-transport.mjs";
-import {appBasePath, appPath, HostedAccessGuard, simulatorBasePath} from "../../app/static/access.mjs";
+import {appBasePath, appPath, HostedAccessGuard} from "../../app/static/access.mjs";
 import {selectLibraryStories, storyMetadata, renderStoryTabs} from "../../app/static/reader/library-view.mjs";
 import {BackupImporter, serializeBackup} from "../../app/static/reader/backup.mjs";
 import {ReaderPreferences} from "../../app/static/reader/preferences.mjs";
@@ -154,18 +154,18 @@ export function workspace({hosted = false, locks = true, publicAuth = false, lau
     constructor({storage = window.localStorage} = {}) { super({storage}); }
   }
   const source = readFileSync(new URL("../../app/static/app.mjs", import.meta.url), "utf8").replace(/^import .+;\s*$/gm, "")
-    .replace('await import("./reader/beta-toolkit.mjs")', "testBetaTools");
+    .replace('await import("./reader/beta-recording.mjs")', "localReaderTools");
   context = vm.createContext({document, window, navigator, crypto: webcrypto,
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
     MockDevice: TestDevice, preparePlainStoryText, TextImporter, createStoryId, ReaderModel, StoryStore: MemoryStore, MAX_STORY_DESCRIPTION, MAX_STORY_TITLE, LIBRARY_KEY,
     isReadingJump, selectReadingParagraph, PlaybackController, ReaderDeviceController: TestController, HostedAccessGuard: TestGuard,
     BridgeTransport, appBasePath: () => appBasePath(document), appPath: path => appPath(path, document),
-    appFetch: (path, options) => browserFetch(appPath(path, document), options), simulatorBasePath: () => simulatorBasePath(document),
+    appFetch: (path, options) => browserFetch(appPath(path, document), options),
     selectLibraryStories, storyMetadata, renderStoryTabs, BackupImporter, serializeBackup,
     downloadBackup: (records, options) => { downloads.push({records, options}); return {message: "Backup download started."}; },
     ReaderPreferences: TestPreferences, FolderStore, selectFolderStories,
     WebStoryImporter, identifyStoryUrl, readStoryFile,
-    testBetaTools: {createReaderSimulation, createSimulatorView: () => null, PRACTICE_STORIES, createBetaRecorder, mountBetaRecording},
+    localReaderTools: {createReaderSimulation, createSimulatorView: () => null, PRACTICE_STORIES, createBetaRecorder, mountBetaRecording},
     ReaderAccountClient, mountAccountWorkspace, clampCalibration, simulatorScenePatternLabel,
     AccountLibrary: class extends AccountLibrary { constructor(options) { super({...options, request: libraryRequest ?? (() => Promise.resolve(Response.json({owner:"00000000-0000-4000-8000-000000000001", revision:0, stories:[], preferences:null})))}); } },
     mountPublicAccount: options => mountPublicAccount({...options, ...(authRequest ? {request: authRequest} : {}), setTimer, clearTimer}),

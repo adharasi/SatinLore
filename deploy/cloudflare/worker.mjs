@@ -23,7 +23,7 @@ export { PublicReaderAuth } from "./public-auth.mjs";
 export { SatinLoreCommerce } from "./commerce.mjs";
 export { LaunchUsage } from "./launch-usage.mjs";
 
-export const BETA_ORIGIN = "https://beta.satinlore.com";
+const BETA_ORIGIN = "https://beta.satinlore.com";
 const ASSET_PATHS = new Set(PRIVATE_ASSET_PATHS);
 const ALPHA_ASSET_PATHS = new Set(ALPHA_STATIC_PATHS);
 const ALPHA_SESSION_ASSETS = new Set(ALPHA_SESSION_ASSET_PATHS);
@@ -31,8 +31,6 @@ const ALPHA_ADMIN_PATHS = new Set(["/admin", "/admin/"]);
 const ALPHA_ADMIN_ASSETS = new Set(["/alpha/static/alpha-admin.mjs", "/alpha/static/alpha-admin.css"]);
 const BETA_ADMIN_PATHS = new Set(["/admin", "/admin/", "/beta-admin.html", "/static/beta-admin.mjs", "/static/beta-admin.css"]);
 const APP_BETA_PATH = "/beta";
-const APP_BETA_DOCUMENTS = new Map([[APP_BETA_PATH, "/index.html"], [`${APP_BETA_PATH}/`, "/index.html"],
-  [`${APP_BETA_PATH}/simulator-lab`, "/simulation.html"]]);
 const BETA_ONLY_ASSETS = new Set(BETA_ONLY_ASSET_PATHS);
 const PUBLIC_DOCUMENTS = new Set(["/index.html", "/help.html", "/feedback.html", "/signup.html"]);
 const launchUsageEnabled = env => env[LAUNCH_COST_METERING_FLAG] === "true";
@@ -82,7 +80,7 @@ export function privateAppConfiguration(env, origin = APP_ORIGIN, { appBeta = fa
     ...(testerEmails.length ? { testerEmails: [...new Set(testerEmails)] } : {}) };
 }
 
-function secure(response, { head = false, bridgeHash = null, origin = APP_ORIGIN, alphaPage = false, alphaAdmin = false, betaPage = false, betaPreview = false } = {}) {
+function secure(response, { head = false, bridgeHash = null, origin = APP_ORIGIN, alphaPage = false, alphaAdmin = false, betaPreview = false } = {}) {
   const result = new Response(head ? null : response.body, response);
   result.headers.set("Cache-Control", "no-store");
   result.headers.set("Referrer-Policy", "no-referrer");
@@ -95,7 +93,6 @@ function secure(response, { head = false, bridgeHash = null, origin = APP_ORIGIN
   if (alphaPage) pagePolicy = pagePolicy.replace(/frame-src [^;]+/, `frame-src ${APP_ORIGIN}/alpha/device-bridge`);
   if (betaPreview) pagePolicy = pagePolicy.replace(/frame-src [^;]+/,
     `frame-src ${APP_ORIGIN}/beta/device-bridge ${APP_ORIGIN}/beta/device-bridge.html`);
-  if (betaPage) pagePolicy = pagePolicy.replace(/frame-src [^;]+/, "frame-src 'none'");
   result.headers.set("Content-Security-Policy", bridgeHash ?
     `default-src 'none'; sandbox allow-scripts; script-src 'sha256-${bridgeHash}' https://*.lovense.com https://*.lovense-api.com; connect-src ${BRIDGE_VENDOR_HTTPS} ${BRIDGE_VENDOR_WSS}; img-src ${BRIDGE_VENDOR_HTTPS}; object-src 'none'; frame-ancestors ${origin}; base-uri 'none'; form-action 'none'` : pagePolicy);
   return result;
@@ -191,12 +188,10 @@ async function handleLovense(request, env, { config, session, reverify, lovenseF
   }
 }
 
-async function serveAsset(request, env, path, { origin = APP_ORIGIN, alphaPage = false, alphaAdmin = false, publicAuth = false,
-  scopedBeta = false } = {}) {
+async function serveAsset(request, env, path, { origin = APP_ORIGIN, alphaPage = false, alphaAdmin = false, publicAuth = false } = {}) {
   const head = request.method === "HEAD";
-  const betaDocument = scopedBeta && ["/index.html", "/simulation.html"].includes(path);
   const betaPreview = env.BETA_PREVIEW_PREFIX === "/beta";
-  const finish = response => secure(response, { head, origin, alphaPage, alphaAdmin, betaPage: betaDocument, betaPreview });
+  const finish = response => secure(response, { head, origin, alphaPage, alphaAdmin, betaPreview });
   if (!env.ASSETS || typeof env.ASSETS.fetch !== "function") return finish(json({ error: "The private preview is not available." }, 503));
   try {
     const assetUrl = new URL(path, origin);
@@ -213,30 +208,23 @@ async function serveAsset(request, env, path, { origin = APP_ORIGIN, alphaPage =
       return secure(new Response(document, asset), { head, bridgeHash: hash, origin: origin });
     }
     const publicDocument = publicAuth && PUBLIC_DOCUMENTS.has(path);
-    const liveReaderDocument = origin === APP_ORIGIN && !scopedBeta && path === "/index.html";
-    const betaReaderDocument = betaPreview && !scopedBeta && path.endsWith(".html");
-    if (!head && (publicDocument || betaDocument || liveReaderDocument || betaReaderDocument)) {
+    const liveReaderDocument = path === "/index.html";
+    const betaReaderDocument = betaPreview && path.endsWith(".html");
+    if (!head && (publicDocument || liveReaderDocument || betaReaderDocument)) {
       let document = await asset.text();
       const headers = new Headers(asset.headers);
       headers.delete("Content-Length");
       headers.delete("Content-Encoding");
       headers.delete("ETag");
+      if (path === "/signup.html" && new URL(request.url).pathname === "/login") {
+        document = document.replace("<title>Create your account | SatinLore</title>", "<title>Sign in | SatinLore</title>");
+      }
       const meta = [];
       if (publicDocument) {
         meta.push('<meta name="satinlore-public-auth" content="true">');
         if (launchUsageEnabled(env)) meta.push('<meta name="satinlore-launch-usage" content="true">');
       }
       if (liveReaderDocument) meta.push('<meta name="satinlore-reader-mode" content="live">');
-      if (betaDocument) {
-        const simulatorPath = betaPreview ? `${APP_BETA_PATH}/simulator` : APP_BETA_PATH;
-        meta.push('<meta name="satinlore-reader-mode" content="beta">');
-        document = document.replace(/((?:href|src)=["'])\/static\//gu, `$1${simulatorPath}/static/`)
-          .replace(/href=(["'])\/\1/gu, `href=$1${simulatorPath}$1`);
-        if (betaPreview) {
-          document = document.replace(/(href=["'])(\/(?:help|support))(?=[#?"'])/gu, `$1${APP_BETA_PATH}$2`)
-            .replace("<head>", `<head><meta name="satinlore-simulator-path" content="${simulatorPath}">`);
-        }
-      }
       if (betaReaderDocument) {
         document = document.replace(/((?:href|src|action)=["'])(\/(?!\/)[^"']*)/gu, `$1${APP_BETA_PATH}$2`)
           .replace("<head>", `<head><meta name="satinlore-base-path" content="${APP_BETA_PATH}">`);
@@ -247,28 +235,6 @@ async function serveAsset(request, env, path, { origin = APP_ORIGIN, alphaPage =
   } catch {
     return finish(json({ error: "The preview asset is unavailable." }, 503));
   }
-}
-
-async function handleAppBeta(request, env, url, keyResolver) {
-  const head = request.method === "HEAD";
-  const finish = response => secure(response, { head });
-  const config = privateAppConfiguration(env, APP_ORIGIN, { appBeta: true });
-  if (!config) return finish(json({ error: "Beta testing is temporarily unavailable." }, 503));
-  const session = await verifyFounder(request, config, keyResolver);
-  if (!session) return finish(json({ error: "Beta tester access required." }, 403));
-  if (request.method !== "GET" && !head) {
-    const response = json({ error: "This action is not available." }, 405);
-    response.headers.set("Allow", "GET, HEAD");
-    return finish(response);
-  }
-  if (url.pathname === `${APP_BETA_PATH}/api/access` && !url.search) {
-    return finish(json({ authenticated: true, expiresAt: session.expiresAt }));
-  }
-  const path = APP_BETA_DOCUMENTS.get(url.pathname) ?? url.pathname.slice(APP_BETA_PATH.length);
-  const allowed = APP_BETA_DOCUMENTS.has(url.pathname) ||
-    path.startsWith("/static/") && ASSET_PATHS.has(path) && !BETA_ADMIN_PATHS.has(path) && !path.startsWith("/static/billing");
-  if (!allowed) return finish(json({ error: "Not found." }, 404));
-  return serveAsset(request, env, path, { scopedBeta: true });
 }
 
 async function handleAlphaSurface(request, env, url, lovenseFetcher) {
@@ -369,10 +335,12 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
       // A valid token must not make workers.dev, version URLs or another hostname an origin bypass.
       if (![APP_ORIGIN, BETA_ORIGIN].includes(url.origin)) return finish(json({ error: "Founder access required." }, 403));
       if (url.origin === APP_ORIGIN && (url.pathname === APP_BETA_PATH || url.pathname.startsWith(`${APP_BETA_PATH}/`))) {
-        return handleAppBeta(request, env, url, keyResolver);
+        // The /beta deployment uses a separate Worker and isolated bindings.
+        return finish(json({ error: "Not found." }, 404));
       }
       const path = PRIVATE_DOCUMENT_ROUTES[url.pathname] ?? url.pathname;
-      if (url.origin === APP_ORIGIN && BETA_ONLY_ASSETS.has(path)) return finish(json({ error: "Not found." }, 404));
+      if ((BETA_ONLY_ASSETS.has(path) && (url.origin === APP_ORIGIN || !ASSET_PATHS.has(path))) ||
+          ["/simulator", "/simulator-lab"].includes(path)) return finish(json({ error: "Not found." }, 404));
       const billingAdmin = url.pathname === BILLING_ADMIN_API || url.pathname.startsWith(`${BILLING_ADMIN_API}/`) ||
         LAUNCH_ADMIN_DOCUMENTS.has(url.pathname);
       if (billingAdmin && (url.origin !== APP_ORIGIN || env.LAUNCH_BILLING_ADMIN_ENABLED !== "true")) {
@@ -401,20 +369,19 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
         if (authResponse) return finish(authResponse);
       }
       const read = ["GET", "HEAD"].includes(request.method);
-      if (path === "/signup.html" && (!publicAuth || !read || url.pathname !== "/signup")) {
+      if (path === "/signup.html" && (!publicAuth || !read || !["/signup", "/login"].includes(url.pathname))) {
         return finish(json({error: "Not found."}, 404));
       }
       const legacySignup = publicAuth && path === "/index.html" && url.searchParams.get("signin") === "1" &&
         url.searchParams.get("mode") === "register";
-      if (url.pathname === "/login" || legacySignup) {
+      if (legacySignup) {
         if (!publicAuth || !read) return finish(json({error: "Not found."}, 404));
-        const destination = new URLSearchParams(legacySignup ? undefined : {signin: "1"});
+        const destination = new URLSearchParams();
         const ref = url.searchParams.get("ref"), order = url.searchParams.get("order");
         if (ref && /^[A-Za-z0-9][A-Za-z0-9_-]{1,31}$/u.test(ref)) destination.set("ref", ref.toUpperCase());
         if (order && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(order)) destination.set("order", order);
         if (destination.has("ref") || destination.has("order") || url.searchParams.get("next") === "billing") destination.set("next", "billing");
-        const target = legacySignup ? "/signup" : "/";
-        return finish(new Response(null, {status: 303, headers: {Location: `${target}${destination.size ? `?${destination}` : ""}`}}));
+        return finish(new Response(null, {status: 303, headers: {Location: `/signup${destination.size ? `?${destination}` : ""}`}}));
       }
       if (publicAuth && BETA_ADMIN_PATHS.has(url.pathname)) return finish(json({ error: "Not found." }, 404));
       if (path === "/billing.html") {
@@ -588,7 +555,7 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
         return finish(denied);
       }
       if (url.pathname === "/api/access") return finish(json({ authenticated: true, expiresAt: session.expiresAt }));
-      if (url.pathname === "/api/health") return finish(json({ status: "ok", device_mode: config.beta ? "simulator" : "lovense", beta_ready: false }));
+      if (url.pathname === "/api/health") return finish(json({ status: "ok", device_mode: "lovense", beta_ready: false }));
       if (!ASSET_PATHS.has(path)) return finish(json({ error: "Not found." }, 404));
       return serveAsset(request, env, path, { origin: config.origin });
     },
