@@ -76,7 +76,7 @@ test("the beta Worker only routes its namespace and requires the exact dedicated
     "/beta/api/billing/stripe/webhook/other", "https://beta.satinlore.com/beta/", "https://preview.example.workers.dev/beta/"]) {
     assert.equal((await request(path, { token: tester })).status, 404, path);
   }
-  for (const token of [undefined, await assertion(TESTER, PRODUCTION_AUD), await assertion(TESTER, [BETA_AUD, PRODUCTION_AUD]),
+  for (const token of [undefined, await assertion(TESTER, PRODUCTION_AUD), await assertion(TESTER, ["c".repeat(64), PRODUCTION_AUD]),
     await assertion("unlisted@example.test")]) {
     assert.equal((await request("/beta/", { token })).status, 403);
   }
@@ -85,6 +85,10 @@ test("the beta Worker only routes its namespace and requires the exact dedicated
   const redirect = await request("/beta", { token: tester });
   assert.equal(redirect.status, 302);
   assert.equal(redirect.headers.get("Location"), "/beta/");
+  for (const audiences of [[BETA_AUD, PRODUCTION_AUD], [PRODUCTION_AUD, BETA_AUD]]) {
+    const accepted = await request("/beta/signup", { token: await assertion(TESTER, audiences) });
+    assert.equal(accepted.status, 200);
+  }
   const anonymousAuth = await fixture({ PUBLIC_READER_ENABLED: "false" }).request("/beta/", { token: tester });
   assert.equal(anonymousAuth.status, 503);
 });
@@ -93,17 +97,20 @@ test("denied beta requests log only a fixed reason and leave the public denial g
   const log = t.mock.method(console, "warn", () => {});
   const foreignKey = (await generateKeyPair("RS256")).privateKey;
   const tester = await assertion(TESTER);
+  const audiences = [PRODUCTION_AUD, BETA_AUD];
   const cases = [
     ["missing_assertion", undefined],
     ["invalid_assertion", "private-invalid-token"],
     ["audience", await assertion(TESTER, PRODUCTION_AUD)],
-    ["multiple_audiences", await assertion(TESTER, [BETA_AUD, PRODUCTION_AUD])],
-    ["issuer", await assertion(TESTER, BETA_AUD, { claims: { iss: "https://private.example" } })],
-    ["identity", await assertion("private-identity@example.test")],
-    ["token_type", await assertion(TESTER, BETA_AUD, { claims: { type: "private-type" } })],
-    ["expired", await assertion(TESTER, BETA_AUD, { claims: { exp: 1 } })],
-    ["time", await assertion(TESTER, BETA_AUD, { claims: { iat: Math.floor(Date.now() / 1000) + 120 } })],
-    ["signature", await assertion(TESTER, BETA_AUD, { signingKey: foreignKey })],
+    ["audience", await assertion(TESTER, [BETA_AUD, 123])],
+    ["audience", await assertion(TESTER, ["", BETA_AUD])],
+    ["audience", await assertion(TESTER, [PRODUCTION_AUD, BETA_AUD.toUpperCase()])],
+    ["issuer", await assertion(TESTER, audiences, { claims: { iss: "https://private.example" } })],
+    ["identity", await assertion("private-identity@example.test", audiences)],
+    ["token_type", await assertion(TESTER, audiences, { claims: { type: "private-type" } })],
+    ["expired", await assertion(TESTER, audiences, { claims: { exp: 1 } })],
+    ["time", await assertion(TESTER, audiences, { claims: { iat: Math.floor(Date.now() / 1000) + 120 } })],
+    ["signature", await assertion(TESTER, audiences, { signingKey: foreignKey })],
     ["key_lookup", tester, async () => { throw new Error("private-key-service-response"); }],
   ];
   for (const [reason, token, resolveKey] of cases) {
