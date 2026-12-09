@@ -76,12 +76,17 @@ async function stripeRequest(env, path, body, fetcher, idempotencyKey) {
   return value;
 }
 
-function hostedUrl(value, portal = false) {
+function hostedUrl(value, checkoutSessionId = null) {
+  const portal = checkoutSessionId === null;
   const url = typeof value === "string" && value.length <= 4096 ? URL.parse(value) : null;
   const host = portal ? "https://billing.stripe.com" : "https://checkout.stripe.com";
-  const safePath = portal ? /^(?:\/p\/session\/[a-zA-Z0-9_-]+|\/p\/session)$/u : /^\/c\/pay\/cs_[a-zA-Z0-9_]+$/u;
-  if (!url || url.origin !== host || !safePath.test(url.pathname) || url.username || url.password ||
-      (portal && url.pathname === "/p/session" && !url.searchParams.get("secret"))) throw new Error("Unexpected Stripe destination");
+  if (!url || url.origin !== host || url.username || url.password) throw new Error("Unexpected Stripe destination");
+  if (portal) {
+    if (!/^(?:\/p\/session\/[a-zA-Z0-9_-]+|\/p\/session)$/u.test(url.pathname) ||
+        (url.pathname === "/p/session" && !url.searchParams.get("secret"))) throw new Error("Unexpected Stripe destination");
+  } else if (url.search || (url.pathname !== `/c/pay/${checkoutSessionId}` && url.pathname !== `/g/pay/${checkoutSessionId}`)) {
+    throw new Error("Unexpected Stripe destination");
+  }
   return url.href;
 }
 
@@ -109,12 +114,13 @@ export async function stripeCheckout(checkout, plan, env, fetcher = fetch) {
   };
   if (monthly) body["line_items[0][price_data][recurring][interval]"] = "month";
   const session = await stripeRequest(env, "checkout/sessions", body, fetcher, `satinlore-checkout-${checkout.id}`);
-  if (session.object !== "checkout.session" || session.mode !== body.mode || session.client_reference_id !== checkout.id ||
+  const sessionMode = typeof session.id === "string" && /^cs_(test|live)_[a-zA-Z0-9_]+$/u.exec(session.id)?.[1];
+  if (sessionMode !== env.STRIPE_MODE || session.object !== "checkout.session" || session.mode !== body.mode || session.client_reference_id !== checkout.id ||
       (requestVersion(env) === LEGACY_STRIPE_VERSION && session.adaptive_pricing?.enabled === true) ||
       session.amount_total !== checkout.amountMinor || session.currency !== body["line_items[0][price_data][currency]"]) {
     throw new Error("Stripe checkout does not match confirmed pricing");
   }
-  return hostedUrl(session.url);
+  return hostedUrl(session.url, session.id);
 }
 
 const debtOrder = metadata => metadata?.[SOURCE_METADATA] === "v1" && orderId.test(metadata[ORDER_METADATA]) ? metadata[ORDER_METADATA] : null;
@@ -133,7 +139,7 @@ export async function stripeCancelUrl(subscription, env, fetcher = fetch) {
     ...(env.STRIPE_PORTAL_CONFIGURATION_ID ? {configuration: env.STRIPE_PORTAL_CONFIGURATION_ID} : {})};
   const portal = await stripeRequest(env, "billing_portal/sessions", body, fetcher);
   if (portal.object !== "billing_portal.session" || portal.customer !== live.customer) throw new Error("Invalid Stripe portal");
-  return hostedUrl(portal.url, true);
+  return hostedUrl(portal.url);
 }
 
 function sameHex(a, b) {

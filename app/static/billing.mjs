@@ -219,7 +219,7 @@ function providerUrl(value, purpose) {
   if (target && !target.username && !target.password) {
     // Stripe Checkout includes an opaque session fragment in the hosted URL.
     if (purpose === "checkout" && target.origin === "https://checkout.stripe.com" &&
-        /^\/c\/pay\/cs_(?:test|live)_[A-Za-z0-9_]+$/.test(target.pathname) && !target.search) return target.href;
+        /^\/[cg]\/pay\/cs_(?:test|live)_[A-Za-z0-9_]+$/.test(target.pathname) && !target.search) return target.href;
     if (purpose === "cancellation" && target.origin === "https://billing.stripe.com" && !target.hash) {
       const secret = target.searchParams.get("secret");
       if (target.pathname === "/p/session" && target.searchParams.size === 1 && /^[A-Za-z0-9_-]+$/.test(secret ?? "")) return target.href;

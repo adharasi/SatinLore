@@ -18,7 +18,7 @@ const password = "long synthetic reader password";
 const stripeSecret = "sk_test_123456FixtureBeta";
 const webhookSecret = "whsec_123456FixtureBeta";
 const modelSecret = "sk-proj-synthetic_beta_credential_for_tests";
-const stripeCheckoutUrl = "https://checkout.stripe.com/c/pay/cs_test_Subscription#fixture";
+const stripeCheckoutUrl = "https://checkout.stripe.com/g/pay/cs_test_Subscription#fixture";
 const cues = [{ id: 2, phase: "peak", rhythm: "dynamic", previous: "sustain", next: "recover", movementCount: 2, shape: "accented" }];
 const labels = [{ id: 2, label: "accents" }];
 
@@ -100,7 +100,7 @@ test("mounted beta isolates password accounts and supports a sandbox subscriptio
           assert.equal(form.get("success_url"), `${origin}/beta/billing?order=${order}`);
           assert.equal(form.get("cancel_url"), `${origin}/beta/billing?order=${order}&cancelled=1`);
           stripeCalls.push(order);
-          return Response.json({ object: "checkout.session", mode: "subscription", client_reference_id: order,
+          return Response.json({ object: "checkout.session", id: "cs_test_Subscription", mode: "subscription", client_reference_id: order,
             amount_total: 999, currency: "usd", livemode: false, url: stripeCheckoutUrl });
         }
         case "https://api.openai.com/v1/responses": {
