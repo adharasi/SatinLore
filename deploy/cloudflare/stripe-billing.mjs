@@ -142,8 +142,8 @@ function sameHex(a, b) {
   return difference === 0;
 }
 
-async function signatureValid(header, body, secret) {
-  if (!header || header.length > 2048) return false;
+async function signatureRejection(header, body, secret) {
+  if (!header || header.length > 2048) return "signature_header";
   const timestamps = [], signatures = [];
   for (const item of header.split(",")) {
     const [key, value] = item.trim().split("=", 2);
@@ -151,12 +151,12 @@ async function signatureValid(header, body, secret) {
     if (key === "v1" && signaturePattern.test(value ?? "")) signatures.push(value);
   }
   const [timestamp] = timestamps;
-  if (timestamps.length !== 1 || !/^\d{10}$/u.test(timestamp ?? "") || !signatures.length ||
-      Math.abs(Date.now() - Number(timestamp) * 1000) > 5 * 60_000) return false;
+  if (timestamps.length !== 1 || !/^\d{10}$/u.test(timestamp ?? "") || !signatures.length) return "signature_header";
+  if (Math.abs(Date.now() - Number(timestamp) * 1000) > 5 * 60_000) return "signature_timestamp";
   const key = await crypto.subtle.importKey("raw", encoder.encode(secret), {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
   const signed = await crypto.subtle.sign("HMAC", key, encoder.encode(`${timestamp}.${body}`));
   const expected = Array.from(new Uint8Array(signed), byte => byte.toString(16).padStart(2, "0")).join("");
-  return signatures.reduce((match, signature) => sameHex(signature, expected) || match, false);
+  return signatures.reduce((match, signature) => sameHex(signature, expected) || match, false) ? null : "signature_mismatch";
 }
 
 const ledgerFields = (id, providerSaleId, providerTransactionId, amountMinor, iso) => ({id, providerSaleId, providerTransactionId,
@@ -233,23 +233,34 @@ async function reversalTarget(namespace, id, env, fetcher) {
 }
 
 export async function handleStripeWebhook(request, env, fetcher = fetch) {
-  const failure = status => new Response(status >= 500 ? "Reconciliation unavailable" : "Invalid Stripe event", {status});
-  if (env.LAUNCH_PAYMENT_PROVIDER !== "stripe" || !stripeConfigured(env) || !env.COMMERCE) return failure(503);
+  // Only fixed, local reason codes enter the beta log. Response bodies stay generic in every mode.
+  const failure = (status, reason) => {
+    if (env.BETA_PREVIEW_PREFIX === "/beta" && env.STRIPE_MODE === "test") {
+      console.warn({event: "stripe_webhook_rejected", reason});
+    }
+    return new Response(status >= 500 ? "Reconciliation unavailable" : "Invalid Stripe event", {status});
+  };
+  if (env.LAUNCH_PAYMENT_PROVIDER !== "stripe" || !stripeConfigured(env) || !env.COMMERCE) return failure(503, "provider_config");
   if (request.method !== "POST") return new Response("Method not allowed", {status: 405, headers: {Allow: "POST"}});
-  if (new URL(request.url).search || request.headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") {
-    return failure(400);
+  if (new URL(request.url).search) return failure(400, "request_query");
+  if (request.headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") {
+    return failure(400, "request_content_type");
   }
-  let event;
+  let raw, event;
+  try { raw = await boundedText(request); } catch { return failure(400, "body_read_failed"); }
   try {
-    const raw = await boundedText(request);
-    if (!await signatureValid(request.headers.get("Stripe-Signature"), raw, env.STRIPE_WEBHOOK_SECRET)) return failure(400);
-    event = JSON.parse(raw);
-  } catch { return failure(400); }
-  if (event?.object !== "event" || !stripeIdentifier(event.id, "evt") || event.livemode !== (env.STRIPE_MODE === "live") ||
-      (event.api_version !== requestVersion(env) && event.api_version !== LEGACY_STRIPE_VERSION) || !time(event.created) || event.account) return failure(400);
+    const reason = await signatureRejection(request.headers.get("Stripe-Signature"), raw, env.STRIPE_WEBHOOK_SECRET);
+    if (reason) return failure(400, reason);
+  } catch { return failure(503, "signature_verifier"); }
+  try { event = JSON.parse(raw); } catch { return failure(400, "body_json"); }
+  if (event?.object !== "event" || !stripeIdentifier(event.id, "evt") || !time(event.created) ||
+      typeof event.type !== "string" || !event.type) return failure(400, "event_shape");
+  if (event.livemode !== (env.STRIPE_MODE === "live")) return failure(400, "event_mode");
+  if (event.api_version !== requestVersion(env) && event.api_version !== LEGACY_STRIPE_VERSION) return failure(400, "event_api_version");
+  if (event.account) return failure(400, "event_account");
   if (!webhookTypes.has(event.type)) return new Response(null, {status: 204});
   const value = event.data?.object;
-  if (!value || typeof value !== "object") return failure(400);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return failure(400, "provider_event");
   const namespace = launchCommerceNamespace(env);
   let result;
   try {
@@ -257,7 +268,7 @@ export async function handleStripeWebhook(request, env, fetcher = fetch) {
       const id = debtOrder(value.metadata);
       if (id) {
         if (value.object !== "payment_intent" || value.status !== "succeeded" || !paymentId(value.id) || !positive(value.amount_received) ||
-            value.amount_received !== value.amount || !currency.test(value.currency)) return failure(400);
+            value.amount_received !== value.amount || !currency.test(value.currency)) return failure(400, "provider_event");
         result = await settleCheckout(namespace, {...ledgerFields(id, value.id, value.id, value.amount_received, value.currency), paymentId: value.id});
       }
     } else if (event.type === "invoice.payment_succeeded") {
@@ -265,17 +276,17 @@ export async function handleStripeWebhook(request, env, fetcher = fetch) {
       if (paid) result = await settleSubscription(namespace, paid);
     } else if (event.type === "invoice.payment_failed") {
       // The paid period already expires on schedule. Stripe can retry this invoice and later send a successful payment.
-      if (value.object !== "invoice" || !invoiceId(value.id)) return failure(400);
+      if (value.object !== "invoice" || !invoiceId(value.id)) return failure(400, "provider_event");
     } else if (["customer.subscription.updated", "customer.subscription.deleted"].includes(event.type)) {
       const id = debtOrder(value.metadata);
       if (id) {
-        if (value.object !== "subscription" || !subscriptionId(value.id)) return failure(400);
+        if (value.object !== "subscription" || !subscriptionId(value.id)) return failure(400, "provider_event");
         const item = value.items?.has_more === false && value.items.data?.length === 1 ? value.items.data[0] : null;
         const periodEnd = time(event.api_version === STRIPE_API_VERSION ? item?.current_period_end : value.current_period_end);
         const deletion = event.type === "customer.subscription.deleted";
         const previous = event.data?.previous_attributes;
         if (deletion || (typeof previous?.cancel_at_period_end === "boolean" && previous.cancel_at_period_end !== value.cancel_at_period_end)) {
-          if (!deletion && (!periodEnd || typeof value.cancel_at_period_end !== "boolean")) return failure(400);
+          if (!deletion && (!periodEnd || typeof value.cancel_at_period_end !== "boolean")) return failure(400, "provider_event");
           result = await updateSubscriptionLifecycle(namespace, {id, providerSaleId: value.id,
             eventId: `stripe:${event.id}`, occurredAt: time(event.created),
             event: deletion ? "expire" : value.cancel_at_period_end ? "cancel" : "uncancel", periodEnd: deletion ? null : periodEnd});
@@ -288,13 +299,13 @@ export async function handleStripeWebhook(request, env, fetcher = fetch) {
         const validId = dispute ? stripeIdentifier(value.id, "du") || stripeIdentifier(value.id, "dp") : stripeIdentifier(value.id, "re");
         if (value.payment_intent === null) return new Response(null, {status: 204});
         if (value.object !== (dispute ? "dispute" : "refund") || !validId ||
-            !paymentId(value.payment_intent) || !positive(value.amount) || !currency.test(value.currency)) return failure(400);
+            !paymentId(value.payment_intent) || !positive(value.amount) || !currency.test(value.currency)) return failure(400, "provider_event");
         const target = await reversalTarget(namespace, value.payment_intent, env, fetcher);
         if (target) result = await reverseCheckout(namespace, {...ledgerFields(target.id, target.providerSaleId, value.id, value.amount, value.currency),
           kind: target.kind, parentTransactionId: target.providerTransactionId, reason: dispute ? "chargeback" : "refund"});
       }
     }
     if (!result || result.ok) return new Response(null, {status: 204});
-    return failure(result.status);
-  } catch { return failure(503); }
+    return failure(result.status, "provider_reconciliation");
+  } catch { return failure(503, "provider_reconciliation"); }
 }
