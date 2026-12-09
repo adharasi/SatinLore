@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { createBetaPreviewWorker } from "../deploy/cloudflare/beta-preview.mjs";
+import { verifyFounder } from "../deploy/cloudflare/worker.mjs";
 import { STRIPE_API_VERSION } from "../deploy/cloudflare/stripe-billing.mjs";
 
 const ORIGIN = "https://app.satinlore.com";
@@ -18,12 +19,14 @@ const WEBHOOK_SECRET = "whsec_syntheticBetaSigningFixture";
 const { privateKey, publicKey } = await generateKeyPair("RS256");
 const keyResolver = createLocalJWKSet({ keys: [{ ...await exportJWK(publicKey), kid: "preview-test" }] });
 
-function assertion(email, audience = BETA_AUD) {
-  return new SignJWT({ type: "app", email }).setProtectedHeader({ alg: "RS256", kid: "preview-test" })
-    .setIssuer(`https://${ACCESS_ISSUER}`).setAudience(audience).setSubject(email).setIssuedAt().setExpirationTime("10m").sign(privateKey);
+function assertion(email, audience = BETA_AUD, { claims, signingKey = privateKey } = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  return new SignJWT({ type: "app", email, aud: audience, iss: `https://${ACCESS_ISSUER}`,
+    sub: email, iat: now, exp: now + 600, ...claims })
+    .setProtectedHeader({ alg: "RS256", kid: "preview-test" }).sign(signingKey);
 }
 
-function fixture(overrides) {
+function fixture(overrides, resolveKey = keyResolver) {
   const reads = [], auth = [];
   const namespace = {
     idFromName: name => name,
@@ -55,7 +58,7 @@ function fixture(overrides) {
     } },
     ...overrides,
   };
-  const worker = createBetaPreviewWorker({ keyResolver });
+  const worker = createBetaPreviewWorker({ keyResolver: resolveKey });
   return {
     auth, reads,
     request(path, { token, headers, ...init } = {}) {
@@ -84,6 +87,36 @@ test("the beta Worker only routes its namespace and requires the exact dedicated
   assert.equal(redirect.headers.get("Location"), "/beta/");
   const anonymousAuth = await fixture({ PUBLIC_READER_ENABLED: "false" }).request("/beta/", { token: tester });
   assert.equal(anonymousAuth.status, 503);
+});
+
+test("denied beta requests log only a fixed reason and leave the public denial generic", async t => {
+  const log = t.mock.method(console, "warn", () => {});
+  const foreignKey = (await generateKeyPair("RS256")).privateKey;
+  const tester = await assertion(TESTER);
+  const cases = [
+    ["missing_assertion", undefined],
+    ["invalid_assertion", "private-invalid-token"],
+    ["audience", await assertion(TESTER, PRODUCTION_AUD)],
+    ["multiple_audiences", await assertion(TESTER, [BETA_AUD, PRODUCTION_AUD])],
+    ["issuer", await assertion(TESTER, BETA_AUD, { claims: { iss: "https://private.example" } })],
+    ["identity", await assertion("private-identity@example.test")],
+    ["token_type", await assertion(TESTER, BETA_AUD, { claims: { type: "private-type" } })],
+    ["expired", await assertion(TESTER, BETA_AUD, { claims: { exp: 1 } })],
+    ["time", await assertion(TESTER, BETA_AUD, { claims: { iat: Math.floor(Date.now() / 1000) + 120 } })],
+    ["signature", await assertion(TESTER, BETA_AUD, { signingKey: foreignKey })],
+    ["key_lookup", tester, async () => { throw new Error("private-key-service-response"); }],
+  ];
+  for (const [reason, token, resolveKey] of cases) {
+    log.mock.resetCalls();
+    const response = await fixture({}, resolveKey).request("/beta/billing", { token, headers: { Cookie: "private-cookie" } });
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { error: "Beta tester access required." });
+    assert.deepEqual(log.mock.calls.map(call => call.arguments), [["beta_access_denied", reason]]);
+  }
+  log.mock.resetCalls();
+  assert.equal((await fixture().request("/beta", { token: tester })).status, 302);
+  assert.equal(await verifyFounder(new Request(ORIGIN), {}, keyResolver), null);
+  assert.equal(log.mock.callCount(), 0);
 });
 
 test("beta signup serves a standalone page inside Access and stays out of caches and indexes", async () => {
