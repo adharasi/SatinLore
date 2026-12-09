@@ -43,7 +43,6 @@
     { "tag": "v6", "new_sqlite_classes": ["SatinLoreCommerce", "LaunchUsage"] }
   ],
   "vars": {
-    "PUBLIC_READER_ENABLED": "true",
     "LAUNCH_BILLING_ENABLED": "false",
     "PUBLIC_APP_ORIGIN": "https://app.satinlore.com",
     "LAUNCH_PAYMENT_PROVIDER": "stripe",
