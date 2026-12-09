@@ -100,10 +100,30 @@ function secure(response, { head = false, bridgeHash = null, origin = APP_ORIGIN
 
 function json(body, status = 200) { return Response.json(body, { status }); }
 
+const accessKeyLookupFailed = Symbol("accessKeyLookupFailed");
+const accessClaimFailures = new Map([
+  ["iss", "issuer"], ["aud", "audience"], ["exp", "time"], ["iat", "time"], ["nbf", "time"],
+  ["sub", "identity"], ["email", "identity"],
+]);
+
+function accessFailureReason(error) {
+  if (error === accessKeyLookupFailed) return "key_lookup";
+  if (error?.code === "ERR_JWT_EXPIRED") return "expired";
+  if (error?.code === "ERR_JWS_SIGNATURE_VERIFICATION_FAILED") return "signature";
+  if (error?.code === "ERR_JWT_CLAIM_VALIDATION_FAILED") return accessClaimFailures.get(error.claim) ?? "claims";
+  return "invalid_assertion";
+}
+
 /** Resolver injection is used by signed-token tests; the deployed export always fetches fixed-team keys. */
 export async function verifyFounder(request, config, keyResolver) {
+  function denied(reason) {
+    // Only fixed categories reach beta live logs. Claim values and verification exceptions may contain private data.
+    if (config.appBeta) console.warn("beta_access_denied", reason);
+    return null;
+  }
   const token = request.headers.get("Cf-Access-Jwt-Assertion");
-  if (!token || token.length > 16_384) return null;
+  if (!token) return denied("missing_assertion");
+  if (token.length > 16_384) return denied("invalid_assertion");
   try {
     let keys = keyResolver;
     if (!keys) {
@@ -116,21 +136,25 @@ export async function verifyFounder(request, config, keyResolver) {
         cachedKeys.set(config.issuer, keys);
       }
     }
-    const { payload } = await jwtVerify(token, keys, {
+    const resolveKey = config.appBeta && typeof keys === "function" ? async (...args) => {
+      try { return await keys(...args); }
+      catch { throw accessKeyLookupFailed; }
+    } : keys;
+    const { payload } = await jwtVerify(token, resolveKey, {
       algorithms: ["RS256"], issuer: config.issuer, audience: config.audience,
       requiredClaims: ["exp", "iat", "sub", "email"],
     });
-    if (config.appBeta && Array.isArray(payload.aud) && payload.aud.length !== 1) return null;
+    if (config.appBeta && Array.isArray(payload.aud) && payload.aud.length !== 1) return denied("multiple_audiences");
     const now = Math.floor(Date.now() / 1000);
-    if (payload.type !== "app" || typeof payload.sub !== "string" || !payload.sub || payload.sub.length > 512) return null;
+    if (payload.type !== "app") return denied("token_type");
+    if (typeof payload.sub !== "string" || !payload.sub || payload.sub.length > 512) return denied("identity");
     if (typeof payload.email !== "string" || !EMAIL.test(payload.email) ||
-        ![config.email, ...(config.testerEmails || [])].includes(payload.email.toLowerCase())) return null;
-    if (!Number.isSafeInteger(payload.iat) || payload.iat > now + 30 || !Number.isSafeInteger(payload.exp) || !Number.isSafeInteger(payload.exp * 1000)) return null;
+        ![config.email, ...(config.testerEmails || [])].includes(payload.email.toLowerCase())) return denied("identity");
+    if (!Number.isSafeInteger(payload.iat) || payload.iat > now + 30 || !Number.isSafeInteger(payload.exp) || !Number.isSafeInteger(payload.exp * 1000)) return denied("time");
     return { expiresAt: payload.exp * 1000, subject: payload.sub,
       email: payload.email.toLowerCase(), isFounder: payload.email.toLowerCase() === config.email };
-  } catch {
-    // Never echo tokens, claims, key URLs or verification exceptions.
-    return null;
+  } catch (error) {
+    return denied(accessFailureReason(error));
   }
 }
 
