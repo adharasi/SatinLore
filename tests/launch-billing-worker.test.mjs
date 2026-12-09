@@ -5,7 +5,7 @@ import test from "node:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { BILLING_ADMIN_API, BILLING_API, BILLING_POSTBACK, flexPaySignature } from "../deploy/cloudflare/launch-billing.mjs";
 import { LAUNCH_USAGE_PATH } from "../deploy/cloudflare/launch-usage.mjs";
-import { stripeCancelUrl, stripeConfigured, STRIPE_API_VERSION, STRIPE_WEBHOOK_PATH } from "../deploy/cloudflare/stripe-billing.mjs";
+import { stripeCancelUrl, stripeConfigured, STRIPE_WEBHOOK_PATH } from "../deploy/cloudflare/stripe-billing.mjs";
 import { createPrivateAppWorker, LaunchUsage, PublicReaderAuth, ReaderAccount, SatinLoreCommerce } from "../deploy/cloudflare/worker.mjs";
 
 const origin = "https://app.satinlore.com";
@@ -528,7 +528,7 @@ test("Stripe returns from beta subscription cancellation to beta billing", async
 });
 
 function stripeEvent(type, value, changes = {}) {
-  return {id: "evt_" + randomUUID().replaceAll("-", ""), object: "event", api_version: STRIPE_API_VERSION,
+  return {id: "evt_" + randomUUID().replaceAll("-", ""), object: "event", api_version: "2026-11-18.endive",
     livemode: false, created: Math.floor(Date.now() / 1000), type, data: {object: value}, ...changes};
 }
 
@@ -539,10 +539,13 @@ function signedStripe(event, timestamp = Math.floor(Date.now() / 1000)) {
 
 test("Stripe sandbox quote opens given exact signed-in price, and only a signed matching payment grants isolated test credits", async t => {
   const calls = [];
+  let issuedAmount = 499;
   const {request, owner, other} = fixture(t, {billingFetcher: async (url, init) => {
     assert.equal(url, "https://api.stripe.com/v1/checkout/sessions");
     assert.equal(init.headers.Authorization, "Bearer " + stripeFlags.STRIPE_SECRET_KEY);
-    assert.equal(init.headers["Stripe-Version"], STRIPE_API_VERSION);
+    assert.equal(init.headers["Stripe-Version"], "2026-11-18.endive");
+    assert.equal(init.body.get("allowed_payment_method_types[0]"), "card");
+    assert.equal(init.body.has("payment_method_types[0]"), false);
     assert.equal(init.redirect, "manual");
     assert.ok(Number(init.body.get("expires_at")) > Math.floor(Date.now() / 1000) + 1800);
     assert.equal(init.body.get("line_items[0][price_data][unit_amount]"), "499");
@@ -553,7 +556,8 @@ test("Stripe sandbox quote opens given exact signed-in price, and only a signed 
     assert.equal(init.body.get("cancel_url"), `${origin}/billing?order=${id}&cancelled=1`);
     assert.equal(init.headers["Idempotency-Key"], "satinlore-checkout-" + id);
     calls.push(id);
-    return Response.json({object: "checkout.session", mode: "payment", client_reference_id: id, amount_total: 499, currency: "usd",
+    return Response.json({object: "checkout.session", mode: "payment", client_reference_id: id, amount_total: issuedAmount, currency: "usd",
+      adaptive_pricing: {enabled: true},
       livemode: false, url: "https://checkout.stripe.com/c/pay/cs_test_Fixture#stripe-fragment"});
   }});
   const use = (path, options = {}) => request(path, {...options, flags: {...stripeFlags, ...options.flags}});
@@ -569,13 +573,21 @@ test("Stripe sandbox quote opens given exact signed-in price, and only a signed 
   await json(use(BILLING_API + "/order?id=" + purchase.checkout.id, {cookie: other}), 404);
   assert.equal((await json(use(LAUNCH_USAGE_PATH, {cookie: owner}))).credits.purchased, 0);
 
+  issuedAmount = 498;
+  await json(use(BILLING_API + "/checkout", {cookie: owner, body: checkoutForm()}), 503);
+  issuedAmount = 499;
+
   const payment = stripeEvent("payment_intent.succeeded", {object: "payment_intent", status: "succeeded", id: "pi_SandboxTopup",
-    currency: "usd", amount: 499, amount_received: 499, metadata: stripeMetadata(purchase.checkout.id)});
+    currency: "usd", amount: 499, amount_received: 499, metadata: stripeMetadata(purchase.checkout.id),
+    presentment_details: {presentment_currency: "gbp", presentment_amount: 395}});
   assert.equal((await notice(payment, {headers: {}})).status, 400);
   assert.equal((await notice(payment, {headers: signedStripe(payment, payment.created - 301)})).status, 400);
   assert.equal((await notice(payment, {host: beta})).status, 404);
   assert.equal((await notice(payment, {flags: {LAUNCH_PAYMENT_PROVIDER: "verotel"}})).status, 503);
   assert.equal((await notice(payment, {flags: stripeLiveFlags})).status, 400);
+  const inPresentmentCurrency = stripeEvent("payment_intent.succeeded", {...payment.data.object, currency: "gbp", amount: 395, amount_received: 395});
+  assert.equal((await notice(inPresentmentCurrency)).status, 409);
+  assert.equal((await json(use(LAUNCH_USAGE_PATH, {cookie: owner}))).credits.purchased, 0);
   assert.equal((await notice(payment, {flags: {LAUNCH_BILLING_ENABLED: "false"}})).status, 204);
   assert.equal((await notice({...payment, id: "evt_StripeReplay"})).status, 204);
   assert.equal((await json(use(LAUNCH_USAGE_PATH, {cookie: owner}))).credits.purchased, 1_000_000_000);
@@ -624,7 +636,7 @@ test("Stripe invoice grants the verified paid period and binds hosted cancellati
   const invoice = stripeEvent("invoice.payment_succeeded", {object: "invoice", id: "in_SandboxMonthOne", billing_reason: "subscription_create",
     status: "paid", paid: true, paid_out_of_band: false, collection_method: "charge_automatically", amount_paid: 999, currency: "usd",
     subscription: "sub_SandboxMonthly", payment_intent: "pi_SandboxMonthOne", subscription_details: {metadata: stripeMetadata(order)},
-    lines: {has_more: false, data: [{type: "subscription", proration: false, amount: 999, currency: "usd", period: {start, end}}]}});
+    lines: {has_more: false, data: [{type: "subscription", proration: false, amount: 999, currency: "usd", period: {start, end}}]}}, {api_version: "2024-06-20"});
   assert.equal((await notice(invoice)).status, 204);
   const usage = await json(use(LAUNCH_USAGE_PATH, {cookie: owner}));
   assert.equal(usage.subscription.granted, 2_000_000_000);
@@ -634,10 +646,103 @@ test("Stripe invoice grants the verified paid period and binds hosted cancellati
   assert.equal(cancel.cancelUrl, "https://billing.stripe.com/p/session?secret=test_Fixture");
   const update = stripeEvent("customer.subscription.updated", {object: "subscription"});
   update.data = {object: {object: "subscription", id: "sub_SandboxMonthly", metadata: stripeMetadata(order),
-    cancel_at_period_end: true, current_period_end: end}, previous_attributes: {cancel_at_period_end: false}};
+    cancel_at_period_end: true, items: {object: "list", has_more: false, data: [{id: "si_SandboxMonthly",
+      object: "subscription_item", subscription: "sub_SandboxMonthly", current_period_end: end}]}}, previous_attributes: {cancel_at_period_end: false}};
   assert.equal((await notice(update)).status, 204);
   const {subscription} = await json(use(BILLING_API + "/subscription", {cookie: owner}));
   assert.equal(subscription.renews, false);
   assert.equal(subscription.paidThrough, end * 1000);
   assert.equal(Object.hasOwn(subscription, "providerSaleId"), false);
+});
+
+function modernInvoiceReader(t) {
+  const id = "in_SandboxEndive", paymentId = "pi_SandboxEndive", subscription = "sub_SandboxEndive";
+  const start = Math.floor(Date.now() / 1000), end = start + 30 * 86400;
+  const details = {subscription, subscription_item: "si_SandboxEndive", proration: false};
+  const line = {object: "line_item", amount: 999, currency: "usd", period: {start, end},
+    parent: {type: "subscription_item_details", subscription_item_details: details}};
+  const invoice = {object: "invoice", id, livemode: false, billing_reason: "subscription_create",
+    status: "paid", collection_method: "charge_automatically", amount_due: 999, amount_paid: 999, amount_remaining: 0,
+    currency: "usd", lines: {object: "list", has_more: false, data: [line]}};
+  const payment = {object: "invoice_payment", id: "inpay_SandboxEndive", invoice: id, status: "paid", livemode: false,
+    amount_paid: 999, amount_requested: 999, currency: "usd", payment: {type: "payment_intent", payment_intent: paymentId}};
+  const calls = [];
+  const {request, owner} = fixture(t, {billingFetcher: async (rawUrl, init) => {
+    const {pathname, searchParams} = new URL(rawUrl);
+    assert.equal(init.headers["Stripe-Version"], "2026-11-18.endive");
+    if (pathname === "/v1/checkout/sessions") {
+      const order = init.body.get("subscription_data[metadata][satinlore_checkout]");
+      invoice.parent = {type: "subscription_details", subscription_details: {subscription, metadata: stripeMetadata(order)}};
+      return Response.json({object: "checkout.session", mode: "subscription", client_reference_id: order,
+        currency: "usd", amount_total: 999, livemode: false, adaptive_pricing: {enabled: true},
+        url: "https://checkout.stripe.com/c/pay/cs_test_Endive"});
+    }
+    assert.equal(init.method, "GET");
+    if (pathname === "/v1/invoice_payments") {
+      assert.equal(searchParams.get("status"), "paid");
+      assert.equal(searchParams.get("limit"), "2");
+      const sourceInvoice = searchParams.get("invoice");
+      if (sourceInvoice) {
+        assert.equal(sourceInvoice, id);
+        calls.push("invoice payments");
+      } else {
+        assert.equal(searchParams.get("payment[type]"), "payment_intent");
+        const intent = searchParams.get("payment[payment_intent]");
+        if (intent === "pi_Elsewhere") return Response.json({object: "list", has_more: false, data: []});
+        assert.equal(intent, paymentId);
+        calls.push("payment invoices");
+      }
+      return Response.json({object: "list", has_more: false, data: [payment]});
+    }
+    if (pathname.startsWith("/v1/payment_intents/")) {
+      const intent = pathname.split("/").at(-1);
+      assert.ok([paymentId, "pi_Elsewhere"].includes(intent));
+      return Response.json({object: "payment_intent", id: intent, status: "succeeded", livemode: false, metadata: {},
+        currency: "usd", amount: 999, amount_received: 999, presentment_details: {presentment_currency: "gbp", presentment_amount: 790}});
+    }
+    assert.equal(pathname, "/v1/invoices/" + id);
+    calls.push("invoice");
+    return Response.json(invoice);
+  }});
+  const use = (path, options = {}) => request(path, {flags: stripeFlags, cookie: owner, ...options});
+  const notice = (type, value) => {
+    const event = stripeEvent(type, value);
+    return request(STRIPE_WEBHOOK_PATH, {flags: stripeFlags, body: event, headers: signedStripe(event)});
+  };
+  const openCheckout = () => json(use(BILLING_API + "/checkout", {body: checkoutForm({}, monthly)}));
+  const grant = async () => (await json(use(LAUNCH_USAGE_PATH))).subscription;
+  return {invoice, payment, calls, notice, openCheckout, grant};
+}
+
+test("Endive invoice uses a fully paid Stripe payment and retries without adding a second monthly grant", async t => {
+  const {invoice, payment, calls, notice, openCheckout, grant} = modernInvoiceReader(t);
+  await openCheckout();
+  payment.amount_paid = 900;
+  assert.ok((await notice("invoice.payment_succeeded", invoice)).status >= 400);
+  assert.equal((await grant()).granted, 0);
+  payment.amount_paid = 999;
+  assert.equal((await notice("invoice.payment_succeeded", invoice)).status, 204);
+  assert.ok(calls.includes("invoice payments"));
+  const paid = await grant();
+  assert.equal(paid.granted, monthly.credits);
+  assert.equal((await notice("invoice.payment_succeeded", invoice)).status, 204);
+
+  const failed = {...invoice, id: "in_SandboxEndiveRenewal", billing_reason: "subscription_cycle", status: "open",
+    amount_paid: 0, amount_remaining: 999};
+  assert.equal((await notice("invoice.payment_failed", failed)).status, 204);
+  assert.deepEqual(await grant(), paid);
+});
+
+test("Endive resolves a refund arriving before the monthly invoice and ignores an unrelated payment", async t => {
+  const {invoice, payment, calls, notice, openCheckout, grant} = modernInvoiceReader(t);
+  await openCheckout();
+  const refund = {object: "refund", id: "re_EndiveEarly", status: "succeeded", amount: 999,
+    payment_intent: payment.payment.payment_intent, currency: "usd", livemode: false};
+  assert.equal((await notice("refund.created", {...refund, id: "re_Elsewhere", payment_intent: "pi_Elsewhere"})).status, 204);
+  assert.equal((await notice("refund.created", refund)).status, 204);
+  assert.ok(calls.includes("payment invoices"));
+  assert.ok(calls.includes("invoice"));
+  assert.equal((await notice("invoice.payment_succeeded", invoice)).status, 204);
+  assert.equal((await notice("refund.updated", refund)).status, 204);
+  assert.equal((await grant()).granted, 0);
 });
