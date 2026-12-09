@@ -61,12 +61,12 @@ async function boundedText(message, limit = maxPayload) {
   } finally { clearTimeout(timeout); reader.releaseLock(); }
 }
 
-async function stripeRequest(env, path, body, fetcher, idempotencyKey) {
+export async function stripeRequest(env, path, body, fetcher, idempotencyKey, method = body ? "POST" : "GET") {
   if (!stripeKeyConfigured(env)) throw new Error("Stripe API not configured");
   const headers = {Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, "Stripe-Version": requestVersion(env)};
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
   if (body) headers["Content-Type"] = "application/x-www-form-urlencoded";
-  const response = await fetcher(`${STRIPE_ORIGIN}/v1/${path}`, {method: body ? "POST" : "GET", headers, redirect: "manual",
+  const response = await fetcher(`${STRIPE_ORIGIN}/v1/${path}`, {method, headers, redirect: "manual",
     signal: AbortSignal.timeout(8000), ...(body ? {body: new URLSearchParams(body)} : {})});
   if (!response.ok) throw new Error("Stripe request failed");
   const value = JSON.parse(await boundedText(response));

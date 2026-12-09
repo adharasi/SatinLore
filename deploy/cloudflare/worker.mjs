@@ -1,3 +1,4 @@
+import { closeReaderBilling } from "./account-closure.mjs";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { PRIVATE_ASSET_PATHS, PRIVATE_DOCUMENT_ROUTES, BETA_ONLY_ASSET_PATHS, ALPHA_STATIC_PATHS, ALPHA_SESSION_ASSET_PATHS } from "./assets.mjs";
 import { feedbackJson, normalizeFeedback, normalizeFeedbackReview, FeedbackError, FEEDBACK_INBOX_NAME } from "./feedback.mjs";
@@ -451,7 +452,9 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
         return finish(await handleFeedbackAdmin(request, env, url, config, session));
       }
       // These services select identity only from the verified session context.
-      const accountResponse = await handleAccount(request, env, { config, session });
+      const beforeDelete = publicAuth && env.LAUNCH_PAYMENT_PROVIDER === "stripe"
+        ? () => closeReaderBilling(env, config, session, billingFetcher) : null;
+      const accountResponse = await handleAccount(request, env, { config, session, beforeDelete });
       if (accountResponse) {
         if (publicAuth && url.pathname === "/api/account/delete" && accountResponse.ok) {
           const cleared = await revokePublicReader(config, session);

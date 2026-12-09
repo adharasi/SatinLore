@@ -1,4 +1,4 @@
-import { accountIdentity } from "./accounts.mjs";
+import { billingIdentity } from "./accounts.mjs";
 import { launchCommerceNamespace, readEntitlement, stripeTestRealm } from "./commerce.mjs";
 import { analysisConfigured } from "./scene-analysis.mjs";
 
@@ -290,7 +290,7 @@ export function createLaunchUsage(env, { config, session }) {
   const paused = env.LAUNCH_AI_PAUSED === "true" ||
     ((testRealm || env.BETA_PREVIEW_PREFIX === "/beta") && !betaSandboxAiEnabled(env));
   const commerce = launchCommerceNamespace(env);
-  const trial = configuredCount(env.LAUNCH_AI_TRIAL_NANO_USD ?? "0");
+  const trial = session?.billingGeneration ? 0 : configuredCount(env.LAUNCH_AI_TRIAL_NANO_USD ?? "0");
   const usesPolicy = operation => ["status", "reserve", "dispatch"].includes(operation);
   async function ledger(name, url, operation, fields) {
     const namespace = env.LAUNCH_USAGE;
@@ -303,7 +303,7 @@ export function createLaunchUsage(env, { config, session }) {
     const readsPolicy = usesPolicy(operation);
     if (!configured || (readsPolicy && !emailSession(config, session))) return unavailable();
     try {
-      const subject = await accountIdentity(config, session);
+      const subject = await billingIdentity(config, session);
       if (readsPolicy) {
         const response = await readEntitlement(commerce, { subject });
         if (!response.ok) return unavailable();
