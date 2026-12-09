@@ -107,11 +107,37 @@ try {
     });
     target.on("pageerror", error => errors.push(error.message));
     target.on("console", message => {
-      if (/content security policy|blocked by cors/i.test(message.text())) policyErrors.push(message.text());
+      if (/content security policy|blocked by cors/i.test(message.text())) {
+        policyErrors.push({text: message.text(), source: message.location().url});
+      }
     });
   }
   diagnostics(page);
-  await checkReader(page, context, origin);
+  // Some Chromium versions report the fixture's disabled event attribute while
+  // parsing its inert HTML. Correlate that single console message with the
+  // browser's enforced violation, only during this particular file import.
+  async function verifyFixtureImport(importStory) {
+    const offset = policyErrors.length;
+    const captured = await page.evaluateHandle(() => {
+      const events = [];
+      const listener = event => events.push([event.isTrusted, event.effectiveDirective,
+        event.blockedURI, event.disposition, event.sourceFile]);
+      document.addEventListener("securitypolicyviolation", listener);
+      return () => { document.removeEventListener("securitypolicyviolation", listener); return events; };
+    });
+    await importStory();
+    const events = await captured.evaluate(finish => finish());
+    await captured.dispose();
+    const reports = policyErrors.splice(offset);
+    assert.ok(reports.length <= 1, "Only the fixture's single blocked handler may be reported.");
+    const source = `${origin}/static/reader/web-import.mjs`;
+    for (const report of reports) {
+      assert.equal(report.source, source);
+      assert.match(report.text, /^Executing inline event handler violates the following Content Security Policy directive/);
+    }
+    assert.deepEqual(events, reports.map(() => [true, "script-src-attr", "inline", "enforce", source]));
+  }
+  await checkReader(page, context, origin, verifyFixtureImport);
   await context.close();
 
   // Keep vendor-adapter coverage on native Window timers. Reader clock tests

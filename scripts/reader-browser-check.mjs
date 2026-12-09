@@ -889,7 +889,7 @@ async function backupAndPreferenceChecks(page) {
   await closeSettings(page);
 }
 
-async function refinementChecks(page, setPromptReply) {
+async function refinementChecks(page, setPromptReply, verifyFixtureImport) {
   await page.setViewportSize({width: 1440, height: 1000});
   await add(page, "A neutral folder fixture.\n\nAnother quiet paragraph.", "A story on a shelf");
   await openLibrary(page);
@@ -928,6 +928,12 @@ async function refinementChecks(page, setPromptReply) {
   await analysed(page);
   assert.equal(await page.locator("#story-title").textContent(), "Find your rhythm");
   assert.equal(await page.locator("#save-status").getAttribute("data-state"), "session");
+  await page.locator("#follow-scroll").uncheck();
+  // Exercise the authored first two sections regardless of the scroll anchor
+  // restored when the guided setup closed.
+  const initialSection = Number(await page.locator(".story-paragraph.active").getAttribute("data-index"));
+  for (let i = 0; i < initialSection; i++) await page.locator("#previous").click();
+  await current(page, 0);
   await start(page); await output(page, 0);
   await page.locator("#next").click(); await current(page, 1);
   await page.clock.runFor(1100); await output(page, 2);
@@ -966,14 +972,16 @@ async function refinementChecks(page, setPromptReply) {
     '<p>A second neutral paragraph.</p></div></div></body></html>';
   await newDialog(page);
   await page.locator("#story-title-input").fill("");
-  await page.locator("#file").setInputFiles({name: "ao3-download.html", mimeType: "text/html", buffer: Buffer.from(html)});
-  await page.locator("#new-story-dialog").waitFor({state: "hidden"});
-  await analysed(page);
-  assert.equal(await page.locator("#story-title").textContent(), "Download fixture");
-  assert.equal(await page.locator(".story-paragraph").count(), 2);
-  assert.equal(await page.locator("#paragraph img, #paragraph script, #paragraph style").count(), 0);
-  assert.equal(await page.evaluate(() => globalThis.__downloadExecuted), undefined);
-  assert.deepEqual(resourceRequests, [], "Downloaded HTML stays inert and loads no remote resources.");
+  await verifyFixtureImport(async () => {
+    await page.locator("#file").setInputFiles({name: "ao3-download.html", mimeType: "text/html", buffer: Buffer.from(html)});
+    await page.locator("#new-story-dialog").waitFor({state: "hidden"});
+    await analysed(page);
+    assert.equal(await page.locator("#story-title").textContent(), "Download fixture");
+    assert.equal(await page.locator(".story-paragraph").count(), 2);
+    assert.equal(await page.locator("#paragraph img, #paragraph script, #paragraph style").count(), 0);
+    assert.equal(await page.evaluate(() => globalThis.__downloadExecuted), undefined);
+    assert.deepEqual(resourceRequests, [], "Downloaded HTML stays inert and loads no remote resources.");
+  });
   page.off("request", resourceMonitor);
   await openSettings(page);
   assert.equal(await page.locator("#reading-model").count(), 0, "The placeholder story model selector is removed.");
@@ -1086,7 +1094,7 @@ async function pastedRomanceChecks(context, origin) {
   }
 }
 
-export async function checkReader(page, context, origin) {
+export async function checkReader(page, context, origin, verifyFixtureImport) {
   await page.clock.install();
   let promptReply = "Renamed afternoon";
   page.on("dialog", dialog => dialog.type() === "prompt" ? dialog.accept(promptReply) : dialog.accept());
@@ -1377,7 +1385,7 @@ export async function checkReader(page, context, origin) {
   await storageFailureChecks(context, origin);
   await practiceLibraryChecks(context, origin);
   await page.bringToFront();
-  await refinementChecks(page, value => { promptReply = value; });
+  await refinementChecks(page, value => { promptReply = value; }, verifyFixtureImport);
   assert.deepEqual(await page.evaluate(() => ({local: Object.keys(localStorage).sort(), session: sessionStorage.length})),
     {local: presentationKeys, session: 0}, "Only allowlisted presentation preferences remain after local story deletion.");
   await readingCompletionChecks(page);
