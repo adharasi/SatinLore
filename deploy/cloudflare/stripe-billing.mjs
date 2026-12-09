@@ -82,8 +82,11 @@ function hostedUrl(value, checkoutSessionId = null) {
   const host = portal ? "https://billing.stripe.com" : "https://checkout.stripe.com";
   if (!url || url.origin !== host || url.username || url.password) throw new Error("Unexpected Stripe destination");
   if (portal) {
-    if (!/^(?:\/p\/session\/[a-zA-Z0-9_-]+|\/p\/session)$/u.test(url.pathname) ||
-        (url.pathname === "/p/session" && !url.searchParams.get("secret"))) throw new Error("Unexpected Stripe destination");
+    const secretPath = url.pathname === "/p/session" || url.pathname === "/p/session/flow";
+    const validPortal = secretPath
+      ? url.searchParams.size === 1 && /^[A-Za-z0-9_-]+$/u.test(url.searchParams.get("secret") ?? "")
+      : /^\/p\/session\/[A-Za-z0-9_-]+$/u.test(url.pathname) && !url.search;
+    if (!validPortal || url.hash) throw new Error("Unexpected Stripe destination");
   } else if (url.search || (url.pathname !== `/c/pay/${checkoutSessionId}` && url.pathname !== `/g/pay/${checkoutSessionId}`)) {
     throw new Error("Unexpected Stripe destination");
   }
@@ -125,11 +128,19 @@ export async function stripeCheckout(checkout, plan, env, fetcher = fetch) {
 
 const debtOrder = metadata => metadata?.[SOURCE_METADATA] === "v1" && orderId.test(metadata[ORDER_METADATA]) ? metadata[ORDER_METADATA] : null;
 
+async function ownedSubscription(id, order, env, fetcher) {
+  const subscription = await stripeRequest(env, `subscriptions/${id}`, null, fetcher);
+  if (subscription.object !== "subscription" || subscription.id !== id || debtOrder(subscription.metadata) !== order) {
+    throw new Error("Invalid Stripe subscription lookup");
+  }
+  return subscription;
+}
+
 export async function stripeCancelUrl(subscription, env, fetcher = fetch) {
   if (!subscriptionId(subscription.providerSaleId)) throw new Error("Invalid Stripe subscription");
-  const live = await stripeRequest(env, `subscriptions/${subscription.providerSaleId}`, null, fetcher);
-  if (live.object !== "subscription" || live.id !== subscription.providerSaleId || debtOrder(live.metadata) !== subscription.id ||
-      !stripeIdentifier(live.customer, "cus") || live.status === "canceled" || live.cancel_at_period_end === true) {
+  const live = await ownedSubscription(subscription.providerSaleId, subscription.id, env, fetcher);
+  if (!stripeIdentifier(live.customer, "cus") || live.status === "canceled" || live.cancel_at_period_end === true ||
+      (requestVersion(env) === STRIPE_API_VERSION && live.cancel_at != null)) {
     throw new Error("Stripe subscription is unavailable");
   }
   const returnUrl = stripeBillingUrl(env);
@@ -287,15 +298,30 @@ export async function handleStripeWebhook(request, env, fetcher = fetch) {
       const id = debtOrder(value.metadata);
       if (id) {
         if (value.object !== "subscription" || !subscriptionId(value.id)) return failure(400, "provider_event");
-        const item = value.items?.has_more === false && value.items.data?.length === 1 ? value.items.data[0] : null;
-        const periodEnd = time(event.api_version === STRIPE_API_VERSION ? item?.current_period_end : value.current_period_end);
+        const previous = event.data?.previous_attributes ?? {};
         const deletion = event.type === "customer.subscription.deleted";
-        const previous = event.data?.previous_attributes;
-        if (deletion || (typeof previous?.cancel_at_period_end === "boolean" && previous.cancel_at_period_end !== value.cancel_at_period_end)) {
-          if (!deletion && (!periodEnd || typeof value.cancel_at_period_end !== "boolean")) return failure(400, "provider_event");
+        const modern = event.api_version === STRIPE_API_VERSION;
+        const dateChanged = modern && Object.hasOwn(previous, "cancel_at") && previous.cancel_at !== value.cancel_at;
+        const flagChanged = typeof previous.cancel_at_period_end === "boolean" && previous.cancel_at_period_end !== value.cancel_at_period_end;
+        if (deletion || dateChanged || flagChanged) {
+          let action = "expire", periodEnd = null;
+          if (!deletion) {
+            const item = value.items?.has_more === false && value.items.data?.length === 1 ? value.items.data[0] : null;
+            const itemEnd = time(modern ? item?.current_period_end : value.current_period_end);
+            const cancelAt = modern && value.cancel_at != null ? time(value.cancel_at) : null;
+            if (typeof value.cancel_at_period_end !== "boolean" || !itemEnd || (modern && value.cancel_at != null && !cancelAt) ||
+                (dateChanged && !Object.hasOwn(value, "cancel_at"))) return failure(400, "provider_event");
+            if (dateChanged) {
+              // Stripe timestamps have one-second precision. Check the current schedule before accepting an out-of-order update.
+              const current = await ownedSubscription(value.id, id, env, fetcher);
+              if (current.status === "canceled" || current.cancel_at !== value.cancel_at ||
+                  current.cancel_at_period_end !== value.cancel_at_period_end) return new Response(null, {status: 204});
+            }
+            action = cancelAt || value.cancel_at_period_end ? "cancel" : "uncancel";
+            periodEnd = cancelAt ?? itemEnd;
+          }
           result = await updateSubscriptionLifecycle(namespace, {id, providerSaleId: value.id,
-            eventId: `stripe:${event.id}`, occurredAt: time(event.created),
-            event: deletion ? "expire" : value.cancel_at_period_end ? "cancel" : "uncancel", periodEnd: deletion ? null : periodEnd});
+            eventId: `stripe:${event.id}`, occurredAt: time(event.created), event: action, periodEnd});
         }
       }
     } else {
