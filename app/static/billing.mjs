@@ -221,9 +221,10 @@ function providerUrl(value, purpose) {
     if (purpose === "checkout" && target.origin === "https://checkout.stripe.com" &&
         /^\/[cg]\/pay\/cs_(?:test|live)_[A-Za-z0-9_]+$/.test(target.pathname) && !target.search) return target.href;
     if (purpose === "cancellation" && target.origin === "https://billing.stripe.com" && !target.hash) {
-      const secret = target.searchParams.get("secret");
-      if (target.pathname === "/p/session" && target.searchParams.size === 1 && /^[A-Za-z0-9_-]+$/.test(secret ?? "")) return target.href;
-      if (/^\/p\/session\/[A-Za-z0-9_-]+$/.test(target.pathname) && !target.search) return target.href;
+      if (target.pathname === "/p/session" || target.pathname === "/p/session/flow") {
+        const secret = target.searchParams.get("secret");
+        if (target.searchParams.size === 1 && /^[A-Za-z0-9_-]+$/.test(secret ?? "")) return target.href;
+      } else if (/^\/p\/session\/[A-Za-z0-9_-]+$/.test(target.pathname) && !target.search) return target.href;
     }
     // Existing staged Verotel records can still open their own hosted pages.
     const legacyPath = purpose === "checkout" ? "/startorder" : "/cancel-subscription";

@@ -528,9 +528,9 @@ test("Stripe checkout preserves the hosted session URL and binds it to the retur
 test("Stripe returns from beta subscription cancellation to beta billing", async () => {
   const id = randomUUID();
   const providerSaleId = "sub_BetaPortal";
-  const portal = "https://billing.stripe.com/p/session?secret=test_Beta";
+  const portal = "https://billing.stripe.com/p/session/flow?secret=test_Beta";
   const env = {...stripeFlags, BETA_PREVIEW_PREFIX: "/beta", STRIPE_PORTAL_CONFIGURATION_ID: "bpc_BetaPortal"};
-  const result = await stripeCancelUrl({id, providerSaleId}, env, async (url, init) => {
+  const open = destination => stripeCancelUrl({id, providerSaleId}, env, async (url, init) => {
     if (url === `https://api.stripe.com/v1/subscriptions/${providerSaleId}`) {
       return Response.json({object: "subscription", id: providerSaleId, customer: "cus_BetaPortal", metadata: stripeMetadata(id),
         status: "active", cancel_at_period_end: false, livemode: false});
@@ -539,9 +539,13 @@ test("Stripe returns from beta subscription cancellation to beta billing", async
     assert.equal(init.body.get("return_url"), `${origin}/beta/billing`);
     assert.equal(init.body.get("flow_data[after_completion][redirect][return_url]"), `${origin}/beta/billing`);
     assert.equal(init.body.get("configuration"), "bpc_BetaPortal");
-    return Response.json({object: "billing_portal.session", customer: "cus_BetaPortal", livemode: false, url: portal});
+    return Response.json({object: "billing_portal.session", customer: "cus_BetaPortal", livemode: false, url: destination});
   });
-  assert.equal(result, portal);
+  assert.equal(await open(portal), portal);
+  for (const invalid of [portal + "&extra=x", portal + "#fragment", portal.replace("?secret=test_Beta", ""),
+    portal.replace("billing.stripe.com", "billing.stripe.com.invalid")]) {
+    await assert.rejects(open(invalid), /Unexpected Stripe destination/u);
+  }
   await assert.rejects(stripeCancelUrl({id, providerSaleId}, env, async (url, init) => {
     assert.equal(url, `https://api.stripe.com/v1/subscriptions/${providerSaleId}`);
     assert.equal(init.redirect, "manual");
@@ -689,6 +693,7 @@ function modernInvoiceReader(t) {
   const payment = {object: "invoice_payment", id: "inpay_SandboxEndive", invoice: id, status: "paid", livemode: false,
     amount_paid: 999, amount_requested: 999, currency: "usd", payment: {type: "payment_intent", payment_intent: paymentId}};
   const calls = [];
+  const provider = {subscription: null};
   const {request, owner} = fixture(t, {billingFetcher: async (rawUrl, init) => {
     const {pathname, searchParams} = new URL(rawUrl);
     assert.equal(init.headers["Stripe-Version"], "2026-11-18.endive");
@@ -700,6 +705,11 @@ function modernInvoiceReader(t) {
         url: "https://checkout.stripe.com/c/pay/cs_test_Endive"});
     }
     assert.equal(init.method, "GET");
+    if (pathname === "/v1/subscriptions/" + subscription) {
+      assert.ok(provider.subscription);
+      calls.push("subscription");
+      return Response.json(provider.subscription);
+    }
     if (pathname === "/v1/invoice_payments") {
       assert.equal(searchParams.get("status"), "paid");
       assert.equal(searchParams.get("limit"), "2");
@@ -727,13 +737,11 @@ function modernInvoiceReader(t) {
     return Response.json(invoice);
   }});
   const use = (path, options = {}) => request(path, {flags: stripeFlags, cookie: owner, ...options});
-  const notice = (type, value) => {
-    const event = stripeEvent(type, value);
-    return request(STRIPE_WEBHOOK_PATH, {flags: stripeFlags, body: event, headers: signedStripe(event)});
-  };
+  const deliver = event => request(STRIPE_WEBHOOK_PATH, {flags: stripeFlags, body: event, headers: signedStripe(event)});
+  const notice = (type, value) => deliver(stripeEvent(type, value));
   const openCheckout = () => json(use(BILLING_API + "/checkout", {body: checkoutForm({}, monthly)}));
   const grant = async () => (await json(use(LAUNCH_USAGE_PATH))).subscription;
-  return {invoice, payment, calls, notice, openCheckout, grant};
+  return {invoice, payment, calls, notice, openCheckout, grant, deliver, use, provider};
 }
 
 test("Endive invoice uses a fully paid Stripe payment and retries without adding a second monthly grant", async t => {
@@ -767,4 +775,59 @@ test("Endive resolves a refund arriving before the monthly invoice and ignores a
   assert.equal((await notice("invoice.payment_succeeded", invoice)).status, 204);
   assert.equal((await notice("refund.updated", refund)).status, 204);
   assert.equal((await grant()).granted, 0);
+});
+
+test("Endive portal cancellation timestamps preserve the paid period across retries, clearing and delayed updates", async t => {
+  const {invoice, notice, deliver, openCheckout, grant, use, provider} = modernInvoiceReader(t);
+  const {checkout} = await openCheckout();
+  assert.equal((await notice("invoice.payment_succeeded", invoice)).status, 204);
+
+  const readSubscription = async () => (await json(use(BILLING_API + "/subscription"))).subscription;
+  const active = await readSubscription();
+  const paid = await grant();
+  const {start, end} = invoice.lines.data[0].period;
+  assert.equal(active.renews, true);
+  assert.equal(active.paidThrough, end * 1000);
+  assert.equal(paid.granted, monthly.credits);
+
+  const id = invoice.parent.subscription_details.subscription;
+  const current = {object: "subscription", id, livemode: false, status: "active", customer: "cus_SandboxEndive",
+    metadata: stripeMetadata(checkout.id), cancel_at_period_end: false,
+    items: {object: "list", has_more: false, data: [{id: "si_SandboxEndive", object: "subscription_item",
+      subscription: id, current_period_start: start, current_period_end: end}]}};
+  const scheduledAt = Math.floor(Date.now() / 1000) - 10;
+  const scheduled = {...current, cancel_at: end, canceled_at: scheduledAt,
+    cancellation_details: {comment: null, feedback: null, reason: "cancellation_requested"}};
+  const resumed = {...current, cancel_at: null, canceled_at: null, cancellation_details: {comment: null, feedback: null, reason: null}};
+  const update = (object, previous, created) => stripeEvent("customer.subscription.updated", object,
+    {created, data: {object, previous_attributes: {cancel_at: previous, canceled_at: previous === null ? null : scheduledAt,
+      cancellation_details: {reason: previous === null ? null : "cancellation_requested"}}}});
+  const cancellation = update(scheduled, null, scheduledAt);
+  const cleared = update(resumed, end, scheduledAt + 5);
+
+  const apiCalls = [];
+  await assert.rejects(stripeCancelUrl({id: checkout.id, providerSaleId: id}, stripeFlags, async (url, init) => {
+    apiCalls.push([init.method, new URL(url).pathname]);
+    return Response.json(scheduled);
+  }), /Stripe subscription is unavailable/u);
+  assert.deepEqual(apiCalls, [["GET", "/v1/subscriptions/" + id]]);
+
+  provider.subscription = {...scheduled, metadata: stripeMetadata(randomUUID())};
+  assert.equal((await deliver(cancellation)).status, 503);
+  assert.deepEqual(await readSubscription(), active);
+  assert.deepEqual(await grant(), paid);
+
+  provider.subscription = scheduled;
+  for (const delivery of [cancellation, cancellation]) {
+    assert.equal((await deliver(delivery)).status, 204);
+    assert.deepEqual(await readSubscription(), {...active, renews: false, status: "cancelled"});
+    assert.deepEqual(await grant(), paid);
+  }
+  provider.subscription = resumed;
+  const delayedSameSecond = update(scheduled, null, cleared.created);
+  for (const delivery of [cleared, cancellation, update(scheduled, null, scheduledAt - 1), delayedSameSecond]) {
+    assert.equal((await deliver(delivery)).status, 204);
+    assert.deepEqual(await readSubscription(), active);
+    assert.deepEqual(await grant(), paid);
+  }
 });

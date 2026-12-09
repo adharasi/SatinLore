@@ -62,6 +62,18 @@ test("billing opens only matching hosted payment pages and preserves Stripe Chec
   assert.throws(() => providerUrl(portal + "#fixture", "cancellation"), /payment page could not be opened/);
 });
 
+test("Stripe portal flow links require one session secret", async () => {
+  const {providerUrl} = await guestBilling();
+  const base = "https://billing.stripe.com/p/session/flow";
+  const url = base + "?secret=test_FixtureAb1";
+  assert.equal(providerUrl(url, "cancellation"), url);
+  assert.throws(() => providerUrl(url, "checkout"), /payment page could not be opened/);
+  for (const invalid of [base, base + "?secret=", base + "?session=test_FixtureAb1", url + "&next=fixture",
+    url + "&secret=test_Second", url + "#fixture", url.replace("/flow?", "/other?")]) {
+    assert.throws(() => providerUrl(invalid, "cancellation"), /payment page could not be opened/);
+  }
+});
+
 test("beta billing keeps access, signup and order sign-in paths under beta", async () => {
   const order = "00000000-0000-4000-8000-000000000001";
   const {nodes, calls, providerUrl} = await guestBilling({preview: true, search: `?ref=BETA1&order=${order}`});
