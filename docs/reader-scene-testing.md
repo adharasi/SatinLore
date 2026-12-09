@@ -55,7 +55,7 @@ The rules still work from English cues and can miss an implied event, mistake a 
 
 In simulator mode, **Follow scene rhythm** uses a different shape for each of these stages. A peak describes the writing. Each stage step lasts about two seconds and the final level holds until the next beat. The current movement maximum, minimum, enabled movements and Stop continue to apply. **Steady**, **Gentle variation** and **More variation** give you a fixed alternative for the selected movement.
 
-1. Choose **Set up a toy → Lush → Simulate**, select the Lush simulator in the device list, then choose **Use these settings**. Close setup, open a new story and paste the five paragraphs below, keeping the blank lines.
+1. Choose **Connect your toy → Lush → Simulate**, select the Lush simulator in the device list, then choose **Use these settings**. Close setup, open a new story and paste the five paragraphs below, keeping the blank lines.
 2. Open **Advanced → Movement tuning → Tune this movement** and set **Variation** to **Follow scene rhythm**. For this simulator rehearsal, set the playback **Maximum** and the **Preferred level** to 18. Leave **Minimum** at 0 and the section adjustment unchanged. The wide simulator range makes each step visible on the meter.
 3. For each row below, pause on its paragraph, press **Start**, confirm, then watch the meter at the indicated times. Press **Stop** and check the meter returns to zero before advancing. Use **Advanced → Adjust story sections** to inspect the suggested stage.
 
