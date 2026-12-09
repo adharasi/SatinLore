@@ -22,7 +22,7 @@ export class ReaderDeviceController {
     this.personalRangeChannels=new Set();this.combinedChannels=[];this.calibrations = new Map(); this.verifiedChannels = new Map(); this.manualZeros = new Set();
     this.operation = 0; this.testSerial = 0; this.testing = false; this.quickCheck = null; this.visible = true; this.authorized = true;
     this.toys = []; this.selectedId = null; this.connectionState = "disconnected"; this.connectionMessage = !allowLive ? "Choose Simulator to check the reader controls." :
-      createSimulation ? "Choose a toy to rehearse or connect." : "Choose Toy setup to pair your toy.";
+      createSimulation ? "Choose a toy to rehearse or connect." : "Connect your toy when you’re ready.";
     this.liveConfigured = null; this.lastTest = null; this.verifiedTest = null; this.levels = []; this.ready = false; this.bridge = bridge; this.real = null;
     if (createSimulation) {
       const {device, playback} = createSimulation({...controllerOptions, now, setTimer, clearTimer, alpha,
@@ -138,7 +138,7 @@ export class ReaderDeviceController {
     this.real = new AsyncPlaybackController({transport:this.bridge,now:this.now,setTimer:this.setTimer,clearTimer:this.clearTimer,
       onChange:()=>this.notify(),getMovement: () => this.channel,heartbeatMs:1100,independentRhythms:this.independentRhythms});
     this.real.feel = this.newReadingFeel();
-    this.real.reason = "Choose Toy setup to pair your toy.";
+    this.real.reason = "Connect your toy when you’re ready.";
     this.real.setVisible(this.visible); this.real.setAuthorized(this.authorized);
   }
   async beginConnection({mode = this.mode,model = "lush"} = {}) {
@@ -487,9 +487,9 @@ export class ReaderDeviceController {
       this.bridge?.dispose();
     } else if (!wasAuthorized && this.mode === "simulator" && this.sim.state !== "ERROR_PAUSED") {
       this.sim.pause(this.sim.connected ? "Sign-in checked. Confirm Start when ready." :
-        this.allowLive ? "Choose Toy setup to connect a toy or rehearse with a simulator." : "Choose Simulator to check the reader controls.");
+        this.allowLive ? "Connect your toy or try a simulator." : "Choose Simulator to check the reader controls.");
     } else if (!wasAuthorized && this.mode === "lovense" && this.connectionState === "disconnected" && !this.real.connected) {
-      void this.real.pause("Choose Toy setup to pair your toy.");
+      void this.real.pause("Connect your toy when you’re ready.");
     }
     return this.snapshot();
   }

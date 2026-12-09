@@ -23,7 +23,7 @@
     <div class="header-story"><span id="header-story-title">A little space for your next story</span><div id="story-tabs" class="story-tabs" role="tablist" aria-label="Open stories"></div></div>
     <a class="header-feedback-link" href="/support" target="_blank" rel="noopener" aria-label="Send feedback (opens in a new tab)" title="Send feedback"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4zM8 9h8m-8 3h6"/></svg><span>Feedback</span></a>
     <div class="header-actions">
-      <button id="choose-toy" type="button" class="quiet-control device-setup-shortcut" aria-label="Set up a toy" title="Connect your toy through Lovense Remote"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8V4m6 4V4M7 8h10v4a5 5 0 0 1-4 4.9V21h-2v-4.1A5 5 0 0 1 7 12z"/></svg><span>Toy setup</span></button>
+      <button id="choose-toy" type="button" class="quiet-control device-setup-shortcut" aria-label="Connect your toy" title="Connect your toy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8V4m6 4V4M7 8h10v4a5 5 0 0 1-4 4.9V21h-2v-4.1A5 5 0 0 1 7 12z"/></svg><span>Connect toy</span></button>
       <button id="toggle-dark-mode" type="button" class="quiet-control theme-toggle" role="switch" aria-checked="false" aria-label="Dark mode" title="Dark mode"><span class="theme-toggle-track" aria-hidden="true"><span class="theme-toggle-thumb"></span></span><span class="theme-toggle-label">Dark</span></button>
       <button id="focus-mode" class="quiet-control" aria-pressed="false" title="Hide side panels and keep reading controls">Focus</button>
       <button id="public-account" type="button" class="quiet-control header-icon public-account-button" aria-label="Sign in" aria-haspopup="dialog" aria-controls="public-account-dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg><span id="public-account-label">Sign in</span></button>
@@ -60,7 +60,7 @@
       <div class="draft-heading"><span class="draft-mark" aria-hidden="true">S.</span><h1 id="empty-heading">Add a story</h1></div>
       <div class="draft-sources" role="group" aria-label="How to add a story">
         <button id="draft-paste" class="quiet-control">Write or paste</button>
-        <button id="empty-new-story" class="quiet-control" aria-describedby="draft-formats">Upload a file</button>
+        <button id="empty-new-story" class="quiet-control" aria-describedby="draft-formats">Add from device</button>
         <button id="empty-link-import" class="quiet-control" aria-controls="story-link-import" aria-expanded="false">Use a link</button>
         <button id="draft-return" class="quiet-control" hidden>Return to reading</button>
       </div>
@@ -77,7 +77,7 @@
       <div class="draft-actions draft-actions-primary"><button id="open-draft" class="primary">Read story <span aria-hidden="true">→</span></button></div>
       <p id="draft-help" class="note draft-help">Use text you have permission to read here. You can choose how to save the story after you open it.</p>
       <div class="draft-actions">
-        <button id="empty-setup" class="quiet-control empty-setup-button">Set up a toy <span aria-hidden="true">→</span></button>
+        <button id="empty-setup" class="quiet-control empty-setup-button">Connect your toy <span aria-hidden="true">→</span></button>
         <button id="empty-practice" hidden class="quiet-control empty-setup-button">Try a practice story <span aria-hidden="true">→</span></button>
       </div>
     </section>
@@ -127,7 +127,7 @@
           </div>
         </section>
         <section class="sidebar-section device-preview" id="device-preview" aria-labelledby="device-preview-heading" hidden>
-          <div class="section-title-row"><h3 id="device-preview-heading">Toy controls</h3><span id="connection-badge" class="connection-label">LOVENSE REMOTE</span></div>
+          <div class="section-title-row"><h3 id="device-preview-heading">Toy controls</h3><span id="connection-badge" class="connection-label">YOUR TOY</span></div>
           <div id="device-visual"></div>
           <div id="setup-coach-mount"></div>
           <section class="feel-adjustments movement-tuning" aria-labelledby="movement-tuning-heading">
@@ -147,7 +147,7 @@
             <button id="enable-personal-range" class="quiet-control" hidden>Enable personal range for this movement</button>
             <p id="personal-range-status" class="note" role="status"></p>
           </section>
-          <button id="open-setup" class="setup-button">Set up a toy <span aria-hidden="true">→</span></button>
+          <button id="open-setup" class="setup-button">Connect your toy <span aria-hidden="true">→</span></button>
           <button id="open-calibration" class="setup-button">Calibrate <span aria-hidden="true">→</span></button>
           <button id="control-playground" hidden class="setup-button">Try a practice story <span aria-hidden="true">→</span></button>
         </section>
@@ -266,7 +266,7 @@
     <section class="app-settings-section"><h3>Account &amp; storage</h3><p id="account-storage-description">Save toy presets to your account. Stories can be kept for this visit or saved on this browser.</p><div id="account-settings-mount" class="account-data-controls"></div><button id="open-account-welcome" class="quiet-control">Open account setup</button></section>
     <div class="library-footer">
       <details class="library-tools"><summary>Import &amp; backup</summary><div class="library-transfer-actions"><button id="export-story" disabled>Back up current story</button><button id="export-library" disabled>Back up browser library</button><button id="import-backup-trigger" aria-controls="import-backup">Restore a backup</button><input id="import-backup" type="file" accept=".json,application/json" aria-label="Choose a SatinLore backup" hidden></div><p class="note">The browser library backup includes saved and session-only stories in this tab. Back up account stories individually. Keep backups private because they contain story text. Restored copies open for this visit under Unfiled.</p><p id="library-transfer-status" class="note" role="status" aria-live="polite"></p></details>
-      <details class="about-preview" id="about-reader"><summary>About SatinLore</summary><p id="about-reader-copy" class="note">Connect through Lovense Remote. Available movements depend on your toy and connection.</p><a href="/device-check" target="_blank" rel="noopener" hidden>Local device connection check <span aria-hidden="true">↗</span></a></details>
+      <details class="about-preview" id="about-reader"><summary>About SatinLore</summary><p id="about-reader-copy" class="note">Connect your toy to feel the rhythm change as you read. Available movements depend on your toy.</p><a href="/device-check" target="_blank" rel="noopener" hidden>Local device connection check <span aria-hidden="true">↗</span></a></details>
       <nav id="reader-support-links" class="library-resource-links" aria-label="Help and support"><a href="/help" target="_blank" rel="noopener">Help <span aria-hidden="true">↗</span></a><a href="/support" target="_blank" rel="noopener">Send feedback <span aria-hidden="true">↗</span></a></nav>
       <button id="delete-all" class="quiet-button" disabled>Delete local stories</button>
     </div>
@@ -336,7 +336,7 @@
     <div class="dialog-actions"><button id="practice-story-stop" class="stop">Stop</button><button id="practice-story-open" class="primary">Open practice story</button></div>
   </dialog>
   <dialog id="new-story-dialog" class="story-dialog" aria-labelledby="new-story-heading">
-    <div class="dialog-heading"><div><h2 id="new-story-heading">Import a story</h2></div><button id="cancel-import" class="icon-button" aria-label="Close new story">×</button></div>
+    <div class="dialog-heading"><div><h2 id="new-story-heading">Add your story</h2></div><button id="cancel-import" class="icon-button" aria-label="Close new story">×</button></div>
     <p class="note">Choose a TXT file or an AO3 HTML download. You can also paste your own or authorised text below.</p>
     <label for="file">Story file</label><input id="file" type="file" accept=".txt,.html,.htm,text/plain,text/html">
     <div class="file-divider"><span>or write or paste text</span></div>
