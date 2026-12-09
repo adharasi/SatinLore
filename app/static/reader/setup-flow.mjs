@@ -41,7 +41,7 @@ export function createSetupFlow({document = globalThis.document, window = global
   headingBlock.append(step, heading);
   const close = button("setup-close", "×", "icon-button"); close.setAttribute("aria-label", "Close setup");
   header.append(headingBlock, close);
-  const intro = make("p", {id: "setup-intro", value: "Set up a toy to get started."});
+  const intro = make("p", {id: "setup-intro", value: "Choose your toy to get started."});
   const chooser = make("section", {id: "setup-choices", className: "setup-choices"});
   const model = make("select", {id: "setup-model"});
   for (const toy of SETUP_MODELS) model.append(option(toy.id, toy.pickerLabel));
@@ -298,8 +298,8 @@ export function createSetupFlow({document = globalThis.document, window = global
     if (phase === "connect") {
       step.textContent = quickSetup ? `Step 1 of 3 · ${simulator ? "Choose" : "Pair"}` : "01 / Choose your toy";
       heading.textContent = quickSetup && !simulator ? "Pair your toy" : "Set up your toy";
-      intro.textContent = allowSimulation && allowLive ? "Connect a toy through Lovense Remote or try the controls with a simulator." :
-        simulator ? "Choose a simulator to try the controls on this screen." : "Choose your toy, then pair it through Lovense Remote.";
+      intro.textContent = allowSimulation && allowLive ? "Connect your toy or try the controls with a simulator." :
+        simulator ? "Choose a simulator to try the controls on this screen." : "Choose the toy you want to connect.";
       primary.textContent = simulator ? "Connect " + label() + " simulator" : canConnectLive() ? "Connect " + label() : "Sign in to connect " + label();
     } else if (phase === "pair") {
       step.textContent = quickSetup ? "Step 1 of 3 · Pair" : "02 / Connect";
