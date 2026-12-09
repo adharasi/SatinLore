@@ -34,9 +34,14 @@ async function guestBilling({preview = false, search = ""} = {}) {
 
 test("billing opens only matching hosted payment pages and preserves Stripe Checkout's session fragment", async () => {
   const {providerUrl} = await guestBilling();
-  const checkout = "https://checkout.stripe.com/c/pay/cs_test_FixtureAb1#fixture%2Fpayload";
   const portal = "https://billing.stripe.com/p/session?secret=test_FixtureAb1";
-  assert.equal(providerUrl(checkout, "checkout"), checkout);
+  for (const section of ["c", "g"]) {
+    for (const mode of ["test", "live"]) {
+      const url = `https://checkout.stripe.com/${section}/pay/cs_${mode}_FixtureAb1#fixture%2Fpayload%3D`;
+      assert.equal(providerUrl(url, "checkout"), url);
+      assert.throws(() => providerUrl(url, "cancellation"), /payment page could not be opened/);
+    }
+  }
   assert.equal(providerUrl(portal, "cancellation"), portal);
   assert.equal(providerUrl("https://billing.stripe.com/p/session/FixtureAb1", "cancellation"),
     "https://billing.stripe.com/p/session/FixtureAb1");
@@ -45,9 +50,16 @@ test("billing opens only matching hosted payment pages and preserves Stripe Chec
   assert.equal(providerUrl("https://secure.verotel.com/cancel-subscription?saleID=123", "cancellation"),
     "https://secure.verotel.com/cancel-subscription?saleID=123");
   assert.throws(() => providerUrl(portal, "checkout"), /payment page could not be opened/);
-  assert.throws(() => providerUrl(checkout, "cancellation"), /payment page could not be opened/);
   assert.throws(() => providerUrl("http://checkout.stripe.com/c/pay/cs_test_FixtureAb1", "checkout"), /payment page could not be opened/);
-  assert.throws(() => providerUrl("https://checkout.stripe.com/example", "checkout"), /payment page could not be opened/);
+  for (const url of [
+    "https://checkout.stripe.com.example.test/g/pay/cs_test_FixtureAb1",
+    "https://checkout.stripe.com/x/pay/cs_test_FixtureAb1",
+    "https://checkout.stripe.com/g/pay/cs_other_FixtureAb1",
+    "https://checkout.stripe.com/g/pay/cs_test_FixtureAb1/extra",
+    "https://checkout.stripe.com/g/pay/cs_test_FixtureAb1?other=value",
+    "https://example.test@checkout.stripe.com/g/pay/cs_test_FixtureAb1",
+  ]) assert.throws(() => providerUrl(url, "checkout"), /payment page could not be opened/);
+  assert.throws(() => providerUrl(portal + "#fixture", "cancellation"), /payment page could not be opened/);
 });
 
 test("beta billing keeps access, signup and order sign-in paths under beta", async () => {
@@ -57,6 +69,6 @@ test("beta billing keeps access, signup and order sign-in paths under beta", asy
   assert.equal(calls[0].options.credentials, "same-origin");
   assert.equal(nodes.get("billing-sign-in-link").href, `/beta/login?next=billing&ref=BETA1&order=${order}`);
   assert.equal(nodes.get("billing-sign-up-link").href, "/beta/signup?next=billing&ref=BETA1");
-  const checkout = "https://checkout.stripe.com/c/pay/cs_test_FixtureAb1#fixture%2Fpayload";
+  const checkout = "https://checkout.stripe.com/g/pay/cs_test_FixtureAb1#fixture%2Fpayload";
   assert.equal(providerUrl(checkout, "checkout"), checkout);
 });

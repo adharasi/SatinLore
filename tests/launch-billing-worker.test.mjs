@@ -5,7 +5,7 @@ import test from "node:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { BILLING_ADMIN_API, BILLING_API, BILLING_POSTBACK, flexPaySignature } from "../deploy/cloudflare/launch-billing.mjs";
 import { LAUNCH_USAGE_PATH } from "../deploy/cloudflare/launch-usage.mjs";
-import { stripeCancelUrl, stripeConfigured, STRIPE_WEBHOOK_PATH } from "../deploy/cloudflare/stripe-billing.mjs";
+import { stripeCancelUrl, stripeCheckout, stripeConfigured, STRIPE_WEBHOOK_PATH } from "../deploy/cloudflare/stripe-billing.mjs";
 import { createPrivateAppWorker, LaunchUsage, PublicReaderAuth, ReaderAccount, SatinLoreCommerce } from "../deploy/cloudflare/worker.mjs";
 
 const origin = "https://app.satinlore.com";
@@ -503,6 +503,28 @@ test("Stripe configuration refuses live billing in the beta preview", () => {
   assert.equal(stripeConfigured(stripeLiveFlags), true);
 });
 
+test("Stripe checkout preserves the hosted session URL and binds it to the returned session and mode", async () => {
+  const order = {id: randomUUID(), currency: "USD", amountMinor: 499, expiresAt: Date.now() + 3_600_000};
+  const session = {id: "cs_test_Hosted", object: "checkout.session", mode: "payment", client_reference_id: order.id,
+    currency: "usd", amount_total: 499, livemode: false};
+  const open = (url, changes = {}) => stripeCheckout(order, {kind: "one-time", name: "Starter"}, stripeFlags,
+    async () => Response.json({...session, url, ...changes}));
+  for (const route of ["c", "g"]) {
+    const url = `https://checkout.stripe.com/${route}/pay/cs_test_Hosted#fixture%2Fdetails`;
+    assert.equal(await open(url), url);
+  }
+  const hosted = "https://checkout.stripe.com/g/pay/cs_test_Hosted";
+  for (const url of [hosted.replace("https:", "http:"), hosted.replace(".com/", ".com.invalid/"),
+    hosted.replace("checkout.", "user@checkout."), hosted.replace("/g/", "/x/"), hosted + "/extra", hosted + "?next=fixture",
+    hosted.replace("Hosted", "Other")]) {
+    await assert.rejects(open(url), /Unexpected Stripe destination/u);
+  }
+  for (const changes of [{id: null}, {mode: "subscription"}, {client_reference_id: randomUUID()}]) {
+    await assert.rejects(open(hosted, changes), /does not match confirmed pricing/u);
+  }
+  await assert.rejects(open(hosted.replace("cs_test", "cs_live"), {id: "cs_live_Hosted"}), /does not match confirmed pricing/u);
+});
+
 test("Stripe returns from beta subscription cancellation to beta billing", async () => {
   const id = randomUUID();
   const providerSaleId = "sub_BetaPortal";
@@ -556,7 +578,7 @@ test("Stripe sandbox quote opens given exact signed-in price, and only a signed 
     assert.equal(init.body.get("cancel_url"), `${origin}/billing?order=${id}&cancelled=1`);
     assert.equal(init.headers["Idempotency-Key"], "satinlore-checkout-" + id);
     calls.push(id);
-    return Response.json({object: "checkout.session", mode: "payment", client_reference_id: id, amount_total: issuedAmount, currency: "usd",
+    return Response.json({object: "checkout.session", id: "cs_test_Fixture", mode: "payment", client_reference_id: id, amount_total: issuedAmount, currency: "usd",
       adaptive_pricing: {enabled: true},
       livemode: false, url: "https://checkout.stripe.com/c/pay/cs_test_Fixture#stripe-fragment"});
   }});
@@ -611,7 +633,7 @@ test("Stripe invoice grants the verified paid period and binds hosted cancellati
       assert.equal(init.body.get("line_items[0][price_data][recurring][interval]"), "month");
       order = init.body.get("subscription_data[metadata][satinlore_checkout]");
       assert.equal(init.body.get("subscription_data[metadata][satinlore_reader]"), "v1");
-      return Response.json({object: "checkout.session", mode: "subscription", client_reference_id: order, amount_total: 999,
+      return Response.json({object: "checkout.session", id: "cs_test_Subscription", mode: "subscription", client_reference_id: order, amount_total: 999,
         currency: "usd", livemode: false, url: "https://checkout.stripe.com/c/pay/cs_test_Subscription#stripe-fragment"});
     }
     if (path === "/v1/subscriptions/sub_SandboxMonthly") {
@@ -673,7 +695,7 @@ function modernInvoiceReader(t) {
     if (pathname === "/v1/checkout/sessions") {
       const order = init.body.get("subscription_data[metadata][satinlore_checkout]");
       invoice.parent = {type: "subscription_details", subscription_details: {subscription, metadata: stripeMetadata(order)}};
-      return Response.json({object: "checkout.session", mode: "subscription", client_reference_id: order,
+      return Response.json({object: "checkout.session", id: "cs_test_Endive", mode: "subscription", client_reference_id: order,
         currency: "usd", amount_total: 999, livemode: false, adaptive_pricing: {enabled: true},
         url: "https://checkout.stripe.com/c/pay/cs_test_Endive"});
     }
