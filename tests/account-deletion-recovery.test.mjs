@@ -71,7 +71,7 @@ test("durable deletion waits for revocation, survives lost acknowledgements, and
       assert.equal(request.url, "https://email.eu-north-1.amazonaws.com/v2/email/outbound-emails");
       const mail = await request.json();
       assert.deepEqual(mail.Destination.ToAddresses, [email]);
-      code = mail.Content.Simple.Body.Text.Data.match(/code is (\d{6})\./)[1];
+      code = mail.Content.Simple.Body.Text.Data.match(/^(\d{6})$/mu)[1];
       if (mail.Content.Simple.Subject.Data.includes("password reset")) deliverReset(code);
       return Response.json({MessageId: "fixture"});
     },
