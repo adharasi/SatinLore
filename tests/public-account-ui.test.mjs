@@ -221,6 +221,7 @@ test("password changes and all-device sign-out lock the hosted reader", async t 
   const current = node("public-current-password"), next = node("public-new-password");
   const form = node("public-change-password-form"), status = node("public-account-status");
   const session = node("public-account-session");
+  const confirm = node("public-change-confirm-password"), mismatch = node("public-change-match-error");
 
   await app.click("public-account");
   assert.equal(session.hidden, false);
@@ -233,16 +234,41 @@ test("password changes and all-device sign-out lock the hosted reader", async t 
   await form.dispatch("submit");
   assert.match(status.textContent, /different from your current password/);
   assert.equal(calls.length, 0);
-  await app.click("public-change-password-back");
-  assert.equal(session.hidden, false);
-  assert.equal(form.hidden, true);
-  assert.equal(current.value, "");
-  assert.equal(next.value, "");
-
-  await app.click("public-show-change-password");
+  for (const exit of ["public-change-password-back", "public-account-close"]) {
+    current.value = confirm.value = originalPassword;
+    next.value = replacementPassword;
+    await app.click("public-show-current");
+    assert.equal(current.type, "text");
+    assert.equal(node("public-show-current").getAttribute("aria-label"), "Hide current password");
+    assert.notEqual(next.type, "text");
+    await app.click("public-show-new");
+    await app.click("public-show-change-confirm");
+    assert.equal(confirm.type, "text");
+    await form.dispatch("submit");
+    assert.equal(calls.length, 0);
+    assert.equal(confirm.ariaInvalid, "true");
+    assert.match(mismatch.textContent, /don’t match/);
+    assert.equal(app.read("document.activeElement.id"), confirm.id);
+    await next.dispatch("input");
+    assert.equal(confirm.ariaInvalid, "false");
+    assert.equal(mismatch.hidden, true);
+    await form.dispatch("submit");
+    await app.click(exit);
+    assert.equal(session.hidden, false);
+    assert.equal(form.hidden, true);
+    assert.equal(mismatch.hidden, true);
+    for (const field of [current, next, confirm]) {
+      assert.equal(field.value, "");
+      assert.equal(field.type, "password");
+    }
+    if (exit === "public-account-close") await app.click("public-account");
+    await app.click("public-show-change-password");
+  }
   current.value = "an incorrect synthetic password";
-  next.value = replacementPassword;
+  next.value = confirm.value = replacementPassword;
+  await app.click("public-show-new");
   await form.dispatch("submit");
+  assert.equal(next.type, "password");
   assert.match(status.textContent, /current password did not match/);
   assert.equal(form.hidden, false);
   assert.equal(app.read("hasVerifiedAccess()"), true);
@@ -251,6 +277,7 @@ test("password changes and all-device sign-out lock the hosted reader", async t 
   assert.deepEqual(calls.at(-1), {action: "change-password", body: {currentPassword: originalPassword, password: replacementPassword}});
   assert.equal(current.value, "");
   assert.equal(next.value, "");
+  assert.equal(confirm.value, "");
   assert.equal(session.hidden, true);
   assert.equal(form.hidden, true);
   assert.equal(node("public-login-form").hidden, false);

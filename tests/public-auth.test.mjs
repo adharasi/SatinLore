@@ -328,7 +328,11 @@ test("password registration, verification, login and recovery run on SQLite with
 
   await resetCooldown();
   const duplicate = await (await send("founder@example.test", changedPassword)).json();
-  assert.equal((await verify(duplicate.challenge, outbound.at(-1).code)).status, 200);
+  assert.equal(duplicate.existingAccount, undefined, "No account hint before inbox verification.");
+  const repeated = await verify(duplicate.challenge, outbound.at(-1).code);
+  assert.equal(repeated.status, 200);
+  assert.equal(repeated.headers.get("Set-Cookie"), null);
+  assert.deepEqual(await repeated.json(), {verified: true, existingAccount: true});
   assert.deepEqual((await terms({subject: legacySubject})).record, acceptedTerms);
   assert.equal((await login("founder@example.test", changedPassword)).status, 401, "Signup cannot replace an existing password.");
   const otherLogin = await login("founder@example.test");

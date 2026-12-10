@@ -9,9 +9,10 @@ const page = readFileSync(new URL("../app/static/signup.html", import.meta.url),
 const address = "reader@example.invalid", passphrase = "river lantern paper clock";
 const order = "12345678-1234-1234-1234-123456789012";
 
-function fixture({base = "/beta", billing = true, search = "", pathname = "/signup", signedIn = false, failures = {}} = {}) {
+function fixture({base = "/beta", billing = true, search = "", pathname = "/signup", signedIn = false, failures = {}, existingAccount = false} = {}) {
   const nodes = new Map(), calls = [], destinations = [], writes = [], timers = new Map();
-  let active, timerId = 0, session = signedIn;
+  let active, timerId = 0, clock = 0, session = signedIn;
+  const history = [];
   for (const [, id] of page.matchAll(/\bid="([^"]+)"/gu)) {
     const listeners = new Map();
     nodes.set(id, {value: "", checked: false, textContent: id, hidden: false, disabled: false,
@@ -28,10 +29,15 @@ function fixture({base = "/beta", billing = true, search = "", pathname = "/sign
   }};
   node("terms").value = page.match(/id="public-terms"[^>]+?value="([^"]+)"/u)[1];
   assert.equal(node("terms").value, REGISTRATION_TERMS_VERSION);
-  const window = {location: {pathname, search, replace: path => destinations.push(path)}, crypto: {randomUUID: () => "session-event"},
+  const window = {history: {replaceState: (_state, _title, path) => history.push(path)}, location: {pathname, search, replace: path => destinations.push(path)}, crypto: {randomUUID: () => "session-event"},
     localStorage: {setItem: (...args) => writes.push(args)}};
   mountSignupPage({document, window, fetchSession: async () => Response.json({authenticated: session, expiresAt: Date.now() + 60_000}),
-    setTimer: callback => { timers.set(++timerId, callback); return timerId; }, clearTimer: id => timers.delete(id),
+    now: () => clock,
+    setTimer: callback => {
+      const id = ++timerId;
+      timers.set(id, (elapsed = 60000) => { clock += elapsed; timers.delete(id); callback(); });
+      return id;
+    }, clearTimer: id => timers.delete(id),
     request: async (action, body) => {
       calls.push({action, body});
       if (failures[action]) throw failures[action];
@@ -41,13 +47,13 @@ function fixture({base = "/beta", billing = true, search = "", pathname = "/sign
       if (action === "resend") return {challenge: "replacement", resendAfter: 60};
       if (action === "verify") {
         if (body.code === "000000") throw Object.assign(Error("The code didn’t match."), {status: 401, retryAfter: 0});
-        return {verified: true};
+        return {verified: true, existingAccount};
       }
       assert.equal(action, "login");
       session = true;
       return {authenticated: true, expiresAt: Date.now() + 60_000};
     }});
-  return {node, calls, destinations, writes, nodes, timers, active: () => active};
+  return {node, calls, destinations, writes, nodes, timers, history, active: () => active};
 }
 
 test("password guidance matches the server limits after Unicode normalization", () => {
@@ -78,10 +84,14 @@ test("beta registration keeps the reader out of view and verifies the address be
   node("adult").checked = true;
   node("register-password").value = "short";
   await node("register-form").dispatch("submit");
-  assert.equal(node("account-status").textContent, "Use at least 15 characters.");
+  assert.equal(node("password-help").textContent, "Use at least 15 characters.");
   node("register-password").value = "x".repeat(129);
   await node("register-form").dispatch("submit");
-  assert.equal(node("account-status").textContent, "Use no more than 128 characters.");
+  assert.equal(node("password-help").textContent, "Use no more than 128 characters.");
+  assert.equal(node("register-password").ariaInvalid, "true");
+  await node("register-password").dispatch("input");
+  assert.equal(node("register-password").ariaInvalid, "false");
+  assert.equal(node("password-help").textContent, "Use at least 15 characters.");
   assert.deepEqual(calls, []);
   node("register-password").value = passphrase;
   await node("register-form").dispatch("submit");
@@ -102,9 +112,12 @@ test("beta registration keeps the reader out of view and verifies the address be
   assert.equal(node("code-form").hidden, false);
   assert.equal(active(), "public-code");
   assert.equal(node("resend-code").disabled, true);
+  assert.equal(node("resend-code").textContent, "Resend in 60s");
+  timers.values().next().value(40000);
+  assert.equal(node("resend-code").textContent, "Resend in 20s");
   await node("resend-code").dispatch("click");
   assert.equal(calls.length, 1);
-  timers.values().next().value();
+  timers.values().next().value(90000);
   await node("resend-code").dispatch("click");
   assert.deepEqual(calls.at(-1), {action: "resend", body: {challenge: "initial", email: address}});
   node("code").value = "000000";
@@ -157,7 +170,7 @@ test("direct login offers account recovery and preserves an allowlisted return t
   assert.equal(node("forgot-email").value, address);
   await node("forgot-form").dispatch("submit");
   assert.deepEqual(calls.at(-1), {action: "forgot", body: {email: address}});
-  timers.values().next().value();
+  timers.values().next().value(90000);
   node("reset-password").value = node("reset-confirm-password").value = passphrase;
   await node("reset-show-password").dispatch("click");
   assert.equal(node("reset-confirm-password").type, "text");
@@ -192,12 +205,12 @@ for (const registering of [true, false]) test(`a stale ${registering ? "verifica
     node("reset-password").value = passphrase;
   }
   const resend = node(registering ? "resend-code" : "resend-reset");
-  timers.values().next().value();
+  timers.values().next().value(90000);
   failures.resend = Object.assign(Error("Wait before asking again."), {status: 429, retryAfter: 90});
   await resend.dispatch("click");
   assert.equal(resend.disabled, true);
   assert.equal(node(registering ? "code-form" : "reset-form").hidden, false);
-  timers.values().next().value();
+  timers.values().next().value(90000);
   failures.resend = Object.assign(Error("This code expired."), {status: 401, retryAfter: 0});
   await resend.dispatch("click");
   const emailField = registering ? "register-email" : "forgot-email";
@@ -208,4 +221,21 @@ for (const registering of [true, false]) test(`a stale ${registering ? "verifica
   assert.equal(node("reset-password").value, "");
   assert.equal(node("adult").checked, false);
   assert.equal(node("terms").checked, false);
+});
+
+test("repeated signup explains the existing password only after inbox verification", async () => {
+  const {node, history, destinations} = fixture({existingAccount: true, search: "?next=feedback&email=ignore"});
+  node("register-email").value = address;
+  node("register-password").value = node("confirm-password").value = passphrase;
+  node("adult").checked = node("terms").checked = true;
+  await node("register-form").dispatch("submit");
+  assert.equal(node("account-status").textContent, "");
+  node("code").value = "123456";
+  await node("code-form").dispatch("submit");
+  assert.deepEqual(history, ["/beta/login?next=feedback"]);
+  assert.match(node("account-status").textContent, /existing password/);
+  assert.equal(node("password").value, "");
+  assert.deepEqual(destinations, []);
+  await node("show-forgot").dispatch("click");
+  assert.equal(node("forgot-email").value, address);
 });
