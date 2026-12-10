@@ -47,7 +47,7 @@ async function browserPage(width, account = {pendingPassword: "", savedPassword:
     }
     if (path === "/api/auth/login") {
       const form = request.postDataJSON();
-      if (form.email !== email || !account.savedPassword || form.password !== account.savedPassword) {
+      if (form.email !== (account.email ?? email) || !account.savedPassword || form.password !== account.savedPassword) {
         return route.fulfill({status: 401, json: {error: "The email or password is incorrect."}});
       }
       return route.fulfill({headers: {"Set-Cookie": sessionCookie + (form.remember ? "; Max-Age=2592000" : "")}, json: signedIn});
@@ -55,9 +55,9 @@ async function browserPage(width, account = {pendingPassword: "", savedPassword:
     if (path === "/api/auth/logout") return route.fulfill({headers: {"Set-Cookie": sessionCookie + "; Max-Age=0"}, json: guest});
     if (path === "/api/account" && authenticated) return route.fulfill({json: {registered: true, revision: 1, presets: []}});
     if (path === "/api/account/library" && authenticated) {
-      if (request.method() === "GET") return route.fulfill({json: {owner: testOwner, revision: account.revision, stories: account.stories, preferences: account.preferences}});
+      if (request.method() === "GET") return route.fulfill({json: {owner: account.owner ?? testOwner, revision: account.revision, stories: account.stories, preferences: account.preferences}});
       const body = request.postDataJSON();
-      assert.equal(body.expectedOwner, testOwner);
+      assert.equal(body.expectedOwner, account.owner ?? testOwner);
       if (body.action === "savePreferences") {
         assert.equal(body.expectedRevision, account.preferences?.revision ?? null);
         account.preferences = {...body.preferences, revision: (account.preferences?.revision ?? 0) + 1};
@@ -211,6 +211,50 @@ async function setMaximum(page, maximum) {
   await expect(slider).toHaveValue(String(maximum));
 }
 
+async function checkDeviceSetupDeferral() {
+  const {context, page, account, requestedPaths} = await browserPage(800);
+  account.savedPassword = password;
+  async function login(tab, address) {
+    await tab.locator("#public-account").click();
+    await tab.locator("#public-email").fill(address);
+    await tab.locator("#public-password").fill(password);
+    await tab.locator("#public-login").click();
+  }
+  try {
+    await page.goto(origin);
+    await login(page, email);
+    await expect(page.getByRole("heading", {name: "How should your toy feel?"})).toBeVisible();
+    await page.locator("#experience-rhythm").selectOption("gentle");
+    await page.getByRole("button", {name: "Not now"}).click();
+    await expect(page.locator("#experience-dialog")).toBeHidden();
+
+    const sibling = await context.newPage();
+    await sibling.goto(origin);
+    await expect(sibling.locator("#reader-preferences-note")).toContainText("will be saved to your account");
+    await expect(sibling.locator("#experience-dialog")).toBeHidden();
+    await sibling.reload();
+    await expect(sibling.locator("#reader-preferences-note")).toContainText("will be saved to your account");
+    await sibling.getByRole("button", {name: "Settings", exact: true}).click();
+    await sibling.getByRole("button", {name: "Edit device preferences"}).click();
+    await expect(sibling.locator("#experience-rhythm")).toHaveValue("scene");
+    await sibling.getByRole("button", {name: "Cancel", exact: true}).click();
+    await sibling.locator("#close-app-settings").click();
+    assert.equal(account.preferences, null, "Deferring makes no account preference changes.");
+    assert.equal(requestedPaths.some(path => path.startsWith("/api/lovense/")), false);
+
+    await sibling.locator("#public-account").click();
+    await sibling.locator("#public-sign-out").click();
+    await expect(sibling.locator("#public-account-status")).toContainText("signed out");
+    await sibling.locator("#public-account-close").click();
+    account.email = "another.reader@example.test";
+    account.owner = "00000000-0000-4000-8000-000000000002";
+    await login(sibling, account.email);
+    await expect(sibling.getByRole("heading", {name: "How should your toy feel?"})).toBeVisible();
+  } finally {
+    await context.close();
+  }
+}
+
 async function completeExperience(page) {
   await expect(page.locator("#experience-dialog")).toBeVisible();
   await page.locator("#experience-quiet").selectOption("continuous");
@@ -241,6 +285,7 @@ async function checkUnavailablePairing(page, requestedPaths) {
 
 try {
   await checkPasswordButtons();
+  await checkDeviceSetupDeferral();
   const desktop = await browserPage(1440), {page, posts} = desktop;
   await page.goto(origin);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
