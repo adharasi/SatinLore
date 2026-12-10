@@ -14,11 +14,6 @@
   --dock-space: 0px; --serif: "Signup Cormorant", Georgia, serif;
   --sans: "Signup Sans", system-ui, sans-serif;
 }
-:root:not([data-theme="light"]) {
-  color-scheme: dark;
-  --page:#171217; --surface:#211b20; --text:#f6efe8; --action:#e8aab3; --on-action:#27161d;
-  --secondary:#ccbdc6; --separator:#5d4b56; --focus:#f3bdc8; --selection:#34232e; --stop:#ffbbc7;
-}
 .signup-page { min-height:100svh; display:flex; flex-direction:column; }
 .signup-header,.signup-footer { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding-inline:clamp(1.3rem,5vw,5rem); }
 .signup-header { min-height:72px; background:var(--page); border-bottom:1px solid var(--separator); }

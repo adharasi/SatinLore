@@ -338,6 +338,11 @@ test("only founder can look up FlexPay orders and export the same recorded activ
   assert.equal((await request(postback(credit))).status, 200);
   assert.equal((await request(postback(credit))).status, 200);
 
+  const dashboard = await json(request(BILLING_ADMIN_API, { assertion: founder }));
+  assert.deepEqual(dashboard.activity, [{currency: "USD", charges: 499, refunds: 100, chargebacks: 0}]);
+  assert.deepEqual(dashboard.checkout, {sandbox: false, enabled: true});
+  await json(request(BILLING_ADMIN_API, { cookie: owner }), 403);
+
   for (const path of [lookup, download]) {
     await json(request(path, { cookie: owner }), 403);
     await json(request(path, { assertion: tester }), 403);
@@ -375,6 +380,10 @@ test("only founder can look up FlexPay orders and export the same recorded activ
   assert.ok(refund.includes(`"${credit.transactionID}","${sale.transactionID}","refund","${checkout.planId}","USD",-100,`));
   assert.ok(purchase.includes(`"${sale.transactionID}","","purchase","${checkout.planId}","USD",499,`));
   assert.equal(final, "");
+  t.mock.timers.setTime(now + 30 * 86_400_000 + 1);
+  const nextFounder = await accessAssertion(settings.FOUNDER_EMAIL);
+  const afterWindow = await json(request(BILLING_ADMIN_API, { assertion: nextFounder }));
+  assert.deepEqual(afterWindow.activity, []);
 });
 
 test("every subscription discounts credits against all standalone packs and honors its original grant after a catalogue change", async t => {
