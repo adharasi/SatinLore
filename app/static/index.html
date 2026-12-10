@@ -36,7 +36,7 @@
     <div class="panel-heading"><h2>Library</h2><button id="close-library" class="icon-button" aria-label="Close story library">×</button></div>
     <div class="library-scroll">
       <div class="library-filter">
-        <label class="visually-hidden" for="library-search">Search story titles</label><input id="library-search" type="search" placeholder="Search your stories" autocomplete="off" maxlength="120" aria-describedby="library-search-help"><span id="library-search-help" class="visually-hidden">Search only titles in this browser library.</span>
+        <label class="visually-hidden" for="library-search">Search story titles</label><input id="library-search" type="search" placeholder="Search your stories" autocomplete="off" maxlength="120" aria-describedby="library-search-help"><span id="library-search-help" class="visually-hidden">Search your library by story title.</span>
         <label for="folder-filter">Shelves</label>
         <select id="folder-filter"><option value="all">All stories</option><option value="unfiled">Unfiled</option></select>
         <details class="folder-tools"><summary>Manage shelf</summary><div class="folder-tool-actions"><button id="rename-folder" disabled>Rename</button><button id="delete-folder" disabled>Remove shelf</button></div></details>
@@ -44,7 +44,10 @@
         <button id="move-story-to-shelf" type="button" class="quiet-control" hidden>Move current story here</button>
         <div class="library-sort-row"><label for="library-sort">Sort</label><select id="library-sort"><option value="updated">Recently read</option><option value="title">Title A–Z</option><option value="progress">Reading progress</option><option value="favorites">Favourites first</option></select></div>
       </div>
-      <p id="library-status" class="note" role="status" aria-live="polite">Your stories will appear here.</p><p id="library-results" class="note" role="status" aria-live="polite"></p><p id="story-action-status" class="note" role="status"></p>
+      <p id="library-status" class="note" role="status" aria-live="polite">Your stories will appear here.</p>
+      <p id="account-library-status" class="note" role="status" hidden></p>
+      <button id="retry-account-library" type="button" class="quiet-control" aria-label="Try again to load account stories" hidden>Try again</button>
+      <p id="library-results" class="note" role="status" aria-live="polite"></p><p id="story-action-status" class="note" role="status"></p>
       <div id="story-list" class="story-list" aria-label="Stories"></div>
     </div>
     <div class="library-actions" role="group" aria-label="Add to your library">
@@ -314,7 +317,7 @@
     </form>
     <div id="public-account-session" class="dialog-actions" hidden>
       <p id="public-credit-balance" class="note" role="status" hidden></p>
-      <a id="public-billing-link" class="quiet-control" href="/billing" hidden>Plans and usage</a>
+      <a id="public-billing-link" class="quiet-control" href="/billing" target="_blank" rel="noopener" title="Opens in a new tab" hidden>Plans and usage <span aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span></a>
       <button id="public-show-change-password" type="button" class="quiet-control">Change password</button>
       <button id="public-sign-out-all" type="button" class="quiet-control">Sign out on all devices</button>
       <button id="public-sign-out" type="button" class="quiet-control">Sign out</button>
