@@ -609,7 +609,7 @@ function display(state = latest) {
   else if (state.outputKnown === false) readiness = "Check that your toy has stopped, then reconnect before starting.";
   else if (state.state === "ERROR_PAUSED") readiness = "Reconnect, then confirm Start again.";
   else if (!canStartHere()) readiness = hostedAccess?.snapshot().state === "checking" ? "Checking sign-in. Start will be available when the check passes." :
-    publicMode ? "Sign in to connect your toy. You can still read." : "Check your sign-in before starting. Your story is still readable.";
+    publicMode ? "Sign in to continue." : "Check your sign-in before starting. Your story is still readable.";
   else if (importing) readiness = "Opening your text. Start will be available after analysis and connection.";
   else if (libraryMutation || story?.deleting) readiness = "Finishing the library change. Playback stays paused.";
   else if (!story) readiness = liveReader ? "Add a story or pair your toy." : "Add a story or connect your toy.";
@@ -2261,6 +2261,7 @@ window.addEventListener("scroll", () => {
 document.addEventListener("keydown", event => {
   const key = typeof event.key === "string" ? event.key.toLowerCase() : "";
   if (event.altKey && event.shiftKey && key === "x") { event.preventDefault(); stopEverything(); return; }
+  if (publicMode && !hasVerifiedAccess()) return;
   const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(event.target?.tagName) || event.target?.isContentEditable;
   if (event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey && !typing && !anyDialog()) {
     const action = {n: openDraft, l: () => togglePanel("library"), ",": () => togglePanel("settings"), f: () => $("focus-mode").click()}[key];
@@ -2298,8 +2299,9 @@ window.addEventListener("pageshow", () => { if (hostedAccess && !document.hidden
 window.addEventListener("storage", event => {
   if (publicMode && event.key === sessionChangeKey) {
     if (latest.mode === "lovense") controller.disconnect();
+    hostedAccess.suspend();
     updatePublicSession(false);
-    void hostedAccess.check({fresh: true});
+    if (!document.hidden) void hostedAccess.resume();
     return;
   }
   if (event.key !== storageKey(LIBRARY_KEY) && event.key !== null) return;
@@ -2506,7 +2508,38 @@ function updatePublicSession(signedIn) {
   }
 }
 
+const readerPage = document.querySelector('meta[name="satinlore-reader-page"]')?.content;
+let differentReader = false;
+async function checkReaderPage(options) {
+  const response = await appFetch("/api/access", {...options,
+    headers: {...options.headers, "X-SatinLore-Reader-Page": readerPage}});
+  if (!options.signal.aborted) differentReader = response.status === 409;
+  return response;
+}
+
+function lockReader(state) {
+  const root = document.documentElement;
+  const panel = $("reader-lock");
+  if (state.allowed) {
+    delete root.dataset.readerLocked;
+    panel.hidden = true;
+    return;
+  }
+  root.dataset.readerLocked = state.state;
+  const waiting = state.state === "checking" || state.state === "paused";
+  panel.hidden = false;
+  $("reader-lock-login").hidden = waiting || differentReader;
+  $("reader-lock-retry").hidden = waiting;
+  $("reader-lock-switch").hidden = waiting || !differentReader;
+  text("reader-lock-heading", waiting ? "SatinLore" : differentReader ? "This tab belongs to another account" : "Sign in to continue");
+  text("reader-lock-message", waiting ? "Checking your sign-in…" : differentReader ?
+    "Sign in with the original account to return to this tab." :
+    "Your reader is locked. Sign back in here to keep working without reloading.");
+}
+
 if (publicMode) {
+  $("reader-lock-login").addEventListener("click", event => publicAccount.open(event.currentTarget));
+  $("reader-lock-retry").addEventListener("click", () => void hostedAccess.check({fresh: true}));
   text("open-account-welcome", "Sign in");
   const signupLink = $("public-show-register");
   if (signupLink) signupLink.href = appPath(signupPath(window.location?.search));
@@ -2546,13 +2579,18 @@ if (hostedMode) {
   const accessStatus = $("access-status");
   hostedAccess = new HostedAccessGuard({
     allowGuest: publicMode,
+    ...(readerPage ? {request: checkReaderPage} : {}),
     onChange: state => {
       hostedAccessReady = state.allowed;
+      if (publicMode) lockReader(state);
       controller.setAuthorized?.(state.allowed, {
         unavailableMessage: publicMode && !publicSignedIn ?
-          (state.state === "checking" ? "Checking sign-in. You can still read." : "Sign in to connect your toy. You can still read.") : undefined,
+          (state.state === "checking" ? "Checking sign-in." : "Sign in to continue.") : undefined,
       });
-      if (publicMode && (state.allowed || ["guest", "blocked"].includes(state.state))) updatePublicSession(state.allowed);
+      if (publicMode && (state.allowed || ["guest", "blocked"].includes(state.state))) {
+        if (!state.allowed && differentReader) publicAccount.close();
+        updatePublicSession(state.allowed);
+      }
       if (accessStatus && state.allowed) { accessStatus.hidden = true; accessStatus.replaceChildren(); }
       else if (!publicMode && accessStatus && state.state === "checking" && !state.allowed) {
         accessStatus.hidden = false; accessStatus.textContent = "Checking your private preview access…";
@@ -2564,10 +2602,8 @@ if (hostedMode) {
       clearAllNocturneContext();
       if (currentStory()) syncReaderMapping(currentStory());
       if (publicMode) {
-        if (latest.mode === "lovense" || nocturneOperation) {
-          pause("Sign in again to reconnect your toy or use Nocturne. You can still read.");
-          closeDialog("start-dialog");
-        }
+        if (latest.mode === "lovense") controller.disconnect();
+        closeDialogs();
         return;
       }
       pause(reason);

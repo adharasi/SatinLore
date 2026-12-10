@@ -68,7 +68,7 @@ for (const basePath of ["", "/beta"]) test(`the reader sign-in and signup link r
   assert.deepEqual(node("reader-support-links").children.map(link => link.href), []);
 });
 
-test("guest reading, password sign-in and password recovery preserve the reader", async t => {
+test("a locked session supports in-tab sign-in and recovery without losing local work", async t => {
   let signedIn = false, currentPassword = originalPassword;
   const calls = [];
   const app = workspace({publicAuth: true, authRequest: async (action, body) => {
@@ -88,7 +88,8 @@ test("guest reading, password sign-in and password recovery preserve the reader"
   assert.equal(node("public-account-dialog").open, false);
   assert.equal(app.read("hasVerifiedAccess()"), false);
   assert.equal(app.read("controller.authorized"), false);
-  assert.match(node("message").textContent, /Sign in to connect your toy/);
+  assert.match(node("message").textContent, /Sign in to continue/);
+  assert.equal(app.read("document.documentElement.dataset.readerLocked"), "guest");
   assert.doesNotMatch(node("message").textContent, /expired|simulat/i);
   await app.add();
   assert.equal(app.read("currentStory().title"), "Synthetic story");
@@ -197,7 +198,7 @@ test("closing an account form clears the password and ignores an earlier respons
   assert.equal(app.read("hasVerifiedAccess()"), false);
 });
 
-test("signed-in password changes and all-device sign-out return the reader to a guest session", async t => {
+test("password changes and all-device sign-out lock the hosted reader", async t => {
   let signedIn = true, credential = originalPassword;
   const calls = [];
   const app = workspace({publicAuth: true, authRequest: async (action, body) => {
