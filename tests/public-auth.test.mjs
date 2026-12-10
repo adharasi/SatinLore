@@ -156,7 +156,7 @@ test("password registration, verification, login and recovery run on SQLite with
       assert.equal(message.FromEmailAddress, settings.AUTH_SES_FROM_EMAIL);
       assert.equal(message.Destination.ToAddresses.length, 1);
       const recipient = message.Destination.ToAddresses[0];
-      const code = message.Content.Simple.Body.Text.Data.match(/code is (\d{6})\./)?.[1];
+      const code = message.Content.Simple.Body.Text.Data.match(/^(\d{6})$/mu)?.[1];
       assert.ok(code, "Email includes a six-digit code.");
       assert.doesNotMatch(body, /synthetic (?:original|replacement) password/);
       outbound.push({ recipient, code, subject: message.Content.Simple.Subject.Data });
@@ -248,7 +248,7 @@ test("password registration, verification, login and recovery run on SQLite with
   assert.equal(issued.headers.get("Set-Cookie"), null);
   assert.equal(outbound[0].recipient, "founder@example.test");
   const code = outbound[0].code;
-  assert.match(outbound[0].subject, /email verification/);
+  assert.match(outbound[0].subject, /verification code/);
   const absent = await login("absent@example.test");
   assert.equal(absent.status, 401);
   const absentError = await absent.json();

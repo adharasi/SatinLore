@@ -47,7 +47,7 @@ test("deleting a paid account confirms cancellation, preserves billing history a
     if (request.url === "https://email.eu-north-1.amazonaws.com/v2/email/outbound-emails" && request.method === "POST") {
       const message = await request.json();
       assert.deepEqual(message.Destination.ToAddresses, [email]);
-      code = message.Content.Simple.Body.Text.Data.match(/code is (\d{6})\./)[1];
+      code = message.Content.Simple.Body.Text.Data.match(/^(\d{6})$/mu)[1];
       return Response.json({ MessageId: "fixture" });
     }
     assert.equal(request.headers.get("Authorization"), "Bearer sk_test_123456FixtureBeta");
