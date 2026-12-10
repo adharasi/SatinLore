@@ -409,7 +409,12 @@ try {
   await expect(recommendations).toContainText(/fingering/i);
   await page.locator("#story-toy-recommendations-toggle").click();
   await expect(page.locator("#story-title")).toHaveText("Synthetic browser story");
-  await expect(page.locator("#connect")).toHaveAccessibleName("Pair your toy");
+  for (const [id, name] of [["connect", "Pair your toy"], ["choose-toy", "Connect your toy"]]) {
+    const action = page.locator("#" + id);
+    await expect(action).toHaveText(name);
+    await expect(action).toHaveAccessibleName(name);
+  }
+  await expect(page.locator("#story-list")).toHaveRole("group");
   await expect(page.locator("#start")).toBeDisabled();
   await expect(page.locator("#reader-lock")).toBeHidden();
   await expect(page.getByText(/simulator/i)).toHaveCount(0);
