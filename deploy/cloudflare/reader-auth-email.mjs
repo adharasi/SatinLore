@@ -1,3 +1,5 @@
+import { readerCodeMessage } from "./reader-code-message.mjs";
+
 const encode = value => new TextEncoder().encode(value);
 const hex = value => Array.from(new Uint8Array(value), byte => byte.toString(16).padStart(2, "0")).join("");
 const sha256 = async value => hex(await crypto.subtle.digest("SHA-256", encode(value)));
@@ -18,17 +20,16 @@ export async function sendReaderCode(config, recipient, code, purpose, fetcher =
   const path = "/v2/email/outbound-emails";
   const timestamp = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
   const date = timestamp.slice(0, 8);
-  const reset = purpose === "reset";
-  const action = reset ? "password reset" : "email verification";
+  const message = readerCodeMessage(code, purpose);
   const content = JSON.stringify({
     FromEmailAddress: from,
     Destination: { ToAddresses: [recipient] },
     Content: { Simple: {
-      Subject: { Charset: "UTF-8", Data: `Your SatinLore ${action} code` },
-      Body: { Text: {
-        Charset: "UTF-8",
-        Data: `Your SatinLore ${action} code is ${code}. It expires in 10 minutes. Enter it on app.satinlore.com to continue. If you did not request this code, you can ignore this email.`,
-      } },
+      Subject: { Charset: "UTF-8", Data: message.subject },
+      Body: {
+        Text: { Charset: "UTF-8", Data: message.text },
+        Html: { Charset: "UTF-8", Data: message.html },
+      },
     } },
   });
   const hash = await sha256(content);
