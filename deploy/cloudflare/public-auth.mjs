@@ -1,5 +1,5 @@
 import { scrypt } from "node:crypto";
-import { accountJson, ensureEmailAccount } from "./accounts.mjs";
+import { accountJson, prepareEmailAccount } from "./accounts.mjs";
 import { sendReaderCode } from "./reader-auth-email.mjs";
 
 export const APP_ORIGIN = "https://app.satinlore.com";
@@ -124,10 +124,10 @@ export async function verifyPublicReader(request, config) {
   try {
     const response = await authStore(config, "session", { tokenHash: await digest(token) });
     if (!response.ok) return null;
-    const { subject, expiresAt, billingGeneration } = await response.json();
+    const { subject, expiresAt, billingGeneration, welcomeGranted } = await response.json();
     if (billingGeneration != null && !HEX.test(billingGeneration)) return null;
     if (!SUBJECT.test(subject) || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return null;
-    return { subject, expiresAt, authMode: "email", isFounder: false, ...(billingGeneration ? {billingGeneration} : {}) };
+    return { subject, expiresAt, authMode: "email", isFounder: false, ...(welcomeGranted === 1 ? {welcomeGranted: true} : {}), ...(billingGeneration ? {billingGeneration} : {}) };
   } catch {
     return null;
   }
@@ -220,9 +220,13 @@ async function finishEmailChallenge(purpose, body, env, config) {
   let update = { challenge };
   if (reset) {
     update = { challenge, proof: await authenticateValue(config.key, "password-prehash", password) };
-  } else if (!await ensureEmailAccount(env, config, { subject, expiresAt, authMode: "email", isFounder: false }, issuedAt)) {
-    await authStore(config, "password/cancel", { challenge });
-    return unavailable();
+  } else {
+    const account = await prepareEmailAccount(env, config, {subject, expiresAt, authMode: "email"}, issuedAt, true);
+    if (!account) {
+      await authStore(config, "password/cancel", { challenge });
+      return unavailable();
+    }
+    update.welcomeEligible = account.welcomeEligible;
   }
   const committed = await authStore(config, `password/${reset ? "reset" : "register"}`, update);
   if (committed.status === 401) return invalidCode();
@@ -333,6 +337,7 @@ export class PublicReaderAuth {
       attempts INTEGER NOT NULL DEFAULT 0, claimed INTEGER NOT NULL DEFAULT 0, salt TEXT, password_hash TEXT)`);
     this.sql.exec("CREATE INDEX IF NOT EXISTS password_challenge_subject ON password_challenges(subject, purpose)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS password_credentials (subject TEXT PRIMARY KEY, salt TEXT NOT NULL, digest TEXT NOT NULL)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS verified_welcome_grants (subject TEXT PRIMARY KEY, awarded_at INTEGER NOT NULL, revoked_at INTEGER)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, subject TEXT NOT NULL, expires INTEGER NOT NULL)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS session_subject ON sessions(subject, expires)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS reader_generations (subject TEXT PRIMARY KEY, generation TEXT NOT NULL)");
@@ -376,7 +381,9 @@ export class PublicReaderAuth {
     return this.sql.exec("SELECT salt, digest FROM password_credentials WHERE subject = ?", subject).toArray()[0];
   }
   session(tokenHash, now) {
-    return this.sql.exec(`SELECT s.subject, s.expires AS expiresAt, g.generation AS billingGeneration FROM sessions s
+    return this.sql.exec(`SELECT s.subject, s.expires AS expiresAt, g.generation AS billingGeneration,
+      (w.subject IS NOT NULL) AS welcomeGranted FROM sessions s
+      LEFT JOIN verified_welcome_grants w ON w.subject=s.subject AND w.revoked_at IS NULL
       LEFT JOIN reader_generations g ON g.subject=s.subject WHERE s.token_hash=? AND s.expires>?`,
       tokenHash, now).toArray()[0];
   }
@@ -463,6 +470,10 @@ export class PublicReaderAuth {
       } else {
         // A new email verification can enroll a pre-existing passwordless account but can never replace a password.
         this.sql.exec("INSERT INTO password_credentials VALUES (?, ?, ?) ON CONFLICT(subject) DO NOTHING", claim.subject, salt, passwordHash);
+        const insertedCredential = this.sql.exec("SELECT changes() AS count").one().count === 1;
+        if (insertedCredential && body.welcomeEligible === true) {
+          this.sql.exec("INSERT OR IGNORE INTO verified_welcome_grants(subject,awarded_at) VALUES(?,?)", claim.subject, now);
+        }
       }
       return json({});
     });
@@ -548,6 +559,7 @@ export class PublicReaderAuth {
           this.sql.exec("INSERT OR REPLACE INTO reader_generations VALUES (?,?)", body.subject, randomToken());
           this.sql.exec("DELETE FROM challenges WHERE subject = ?", body.subject);
           this.sql.exec("DELETE FROM password_challenges WHERE subject = ?", body.subject);
+          this.sql.exec("UPDATE verified_welcome_grants SET revoked_at=? WHERE subject=? AND revoked_at IS NULL", now, body.subject);
           this.sql.exec("DELETE FROM password_credentials WHERE subject = ?", body.subject);
           this.sql.exec("DELETE FROM sessions WHERE subject = ?", body.subject);
           return json({});

@@ -223,6 +223,7 @@ test("mounted beta isolates password accounts and supports a sandbox subscriptio
   const billing = path => "/beta/api/billing/" + path;
   const use = (path, options) => beta(path, { cookie: betaCookie, ...options });
   const usage = () => readJson(use("/beta/api/account/usage"));
+  assert.equal((await usage()).credits.trial, 1_000_000_000, "An independently verified beta reader has 100 welcome credits.");
   const { plans, provider } = await readJson(use(billing("plans")));
   assert.equal(provider, "stripe");
   const monthly = plans.find(plan => plan.kind === "monthly");

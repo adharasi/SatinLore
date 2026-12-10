@@ -44,15 +44,18 @@ The following USD scenarios assume full use of the paid grant, 20% VAT included 
 
 The 100-credit welcome grant can cost up to $1 per verified account. For 1,000 signups, 10% average redemption costs $100, while full redemption costs $1,000. If 10% convert, those costs are $1 or $10 per payer. On first Reader payments alone at $2.28 contribution, full redemption needs about 44% paid conversion before fixed costs. Renewals and lower actual redemption change that calculation. Track grant redemption and conversion by signup cohort. Cloudflare Workers Paid starts at $5 per account per month. Standard SES outbound email starts at $0.10 per 1,000 messages plus applicable data charges. Verotel Basic lists €500 annual registration and a 10% six-month rolling reserve. Premium lists a €25 weekly fee below €1,000 weekly volume. Confirm eligibility, FlexPay and currency support before relying on an offer. [Cloudflare Workers rates](https://developers.cloudflare.com/workers/platform/pricing/) · [Amazon SES rates](https://aws.amazon.com/ses/pricing/) · [Verotel account comparison](https://www.verotel.com/en/pricechart.html)
 
+New readers receive 100 welcome credits when they verify their email.
+
+
 1. In the OpenAI API platform, create a production project and dedicated service-account key for this reader. Use separate test credentials and projects where possible. Add the production key to the reader Worker as a runtime secret named `OPENAI_API_KEY`. Set an OpenAI project budget and alerts. A project budget is an alert threshold and requests can continue after it is reached. Use the Worker cap below to stop new launch requests. [OpenAI project settings](https://help.openai.com/en/articles/9186755-managing-your-work-in-the-api-platform-with-projects)
 2. Set these as **Text** in Cloudflare. All monetary caps use nano-USD, with 1,000,000,000 nano-USD per $1.
 
    | Variable | Suggested initial value | Effect |
    | --- | ---: | --- |
    | `LAUNCH_AI_COST_METERING_ENABLED` | `true` | Applies the priced ledger to public Nocturne. |
-   | `LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD` | `50000000000` | $50 of public Nocturne spend per UTC calendar month across accounts. Choose the threshold you are willing to fund. |
+   | `LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD` | `100000000000` | The public reader reserves at most $100 across accounts per UTC month. Missing or zero disables new public Nocturne calls. A lower configured value takes precedence. |
    | `LAUNCH_AI_MONTHLY_CAP_NANO_USD` | `10000000000` | $10 per verified reader per UTC month. It covers both subscription and top-up credits. |
-   | `LAUNCH_AI_TRIAL_NANO_USD` | `0` | No free paid-inference allowance. |
+   | `LAUNCH_AI_TRIAL_NANO_USD` | `0` | Additional legacy trial allowance. Leave at zero for the verified-signup launch. |
    | `LAUNCH_AI_ACCOUNT_REQUESTS_PER_DAY` | `100` | Daily request count for each reader. |
    | `LAUNCH_AI_APP_REQUESTS_PER_DAY` | `1000` | Daily application request count. |
    | `LAUNCH_AI_APP_REQUESTS_PER_MONTH` | `15000` | Monthly application request count. |
