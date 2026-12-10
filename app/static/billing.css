@@ -37,6 +37,7 @@ li { margin-block: .6rem; overflow-wrap: anywhere; }
   display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .55rem; align-items: start;
   margin: 0; padding: .85rem; border: 1px solid var(--secondary); border-radius: .55rem; cursor: pointer;
 }
+div.billing-option { display: block; cursor: default; }
 .billing-option:has(:checked) { border-color: var(--action); background: var(--selection); }
 .billing-option:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: .18rem; }
 .billing-option:has(:disabled) { opacity: .6; cursor: default; }

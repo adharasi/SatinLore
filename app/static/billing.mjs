@@ -1,4 +1,4 @@
-import {appFetch, appPath} from "./access.mjs";
+import {appBasePath, appFetch, appPath} from "./access.mjs";
 
 const node = id => document.getElementById(id);
 const status = node("billing-status");
@@ -14,6 +14,7 @@ const backCancel = node("back-cancel-subscription");
 const cancelPanel = node("subscription-cancel");
 const subscriptionMessage = node("subscription-message");
 
+const billingReadApi = appBasePath() ? "/api/billing" : "/api/account/billing";
 const url = new URL(window.location.href);
 const referral = url.searchParams.get("ref")?.toUpperCase() ?? "";
 const ref = /^[A-Z0-9][A-Z0-9_-]{1,31}$/u.test(referral) ? referral : "";
@@ -22,6 +23,7 @@ const order = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(orderParam) 
 const format = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
 const NANO_USD_PER_CREDIT = 10_000_000;
 const plansById = new Map();
+let purchasesOpen = false;
 let approved = null, sequence = 0, checking = false, subscription = null, signedIn = false;
 
 async function api(path, body) {
@@ -90,7 +92,7 @@ function updatePlans() {
   const monthlyUnavailable = subscription?.renews === true || subscription?.status === "pending" ||
     subscription?.paidThrough > Date.now();
   for (const {plan, input} of plansById.values()) {
-    input.disabled = monthlyUnavailable && plan.kind === "monthly";
+    input.disabled = !purchasesOpen || monthlyUnavailable && plan.kind === "monthly";
     if (input.disabled) input.checked = false;
   }
   if (!selectedPlan()) {
@@ -124,22 +126,27 @@ function planOption(plan, group) {
   allowance.textContent = `${credits(plan.credits)} credits${plan.kind === "monthly" ? " per month" : ""} · ${perHundred} per 100 credits`;
   details.append(name, price, allowance);
 
-  const label = document.createElement("label");
+  const label = document.createElement(purchasesOpen ? "label" : "div");
   label.className = "billing-option";
-  label.append(input, details);
+  if (purchasesOpen) label.append(input);
+  label.append(details);
   node(group).append(label);
   plansById.set(plan.id, {plan, input});
 }
 
 async function plans() {
-  const state = await api("/api/billing/plans");
-  node("checkout-note").textContent = state.provider === "stripe" ? "Stripe handles checkout. Credits appear after your payment is confirmed." :
+  const state = await api(`${billingReadApi}/plans`);
+  const wasOpen = purchasesOpen;
+  purchasesOpen = state.purchasesAvailable !== false;
+  checkPrice.hidden = checkout.hidden = !purchasesOpen;
+  node("plans-legend").textContent = purchasesOpen ? "Choose a plan or credit pack" : "Plans and credit packs";
+  node("checkout-note").textContent = !purchasesOpen ? "Purchases are not open yet." : state.provider === "stripe" ? "Stripe handles checkout. Credits appear after your payment is confirmed." :
     "Credits appear after your payment is confirmed.";
   const groups = {monthly: ["monthly-plans", "monthly-options"], "one-time": ["top-up-plans", "top-up-options"]};
   const preference = selectedPlan()?.id;
   const received = state.plans.map(item => ({...item, kind: item.kind ?? "one-time"})).filter(item => Object.hasOwn(groups, item.kind));
   const current = Array.from(plansById.values(), ({plan}) => plan);
-  if (JSON.stringify(received) === JSON.stringify(current)) return;
+  if (wasOpen === purchasesOpen && JSON.stringify(received) === JSON.stringify(current)) return;
   plansById.clear();
   for (const [section, options] of Object.values(groups)) {
     node(section).hidden = true;
@@ -211,7 +218,7 @@ function renderSubscription(value) {
 }
 
 async function readSubscription() {
-  const state = await api("/api/billing/subscription");
+  const state = await api(`${billingReadApi}/subscription`);
   renderSubscription(state.subscription);
 }
 
@@ -241,7 +248,7 @@ form.addEventListener("input", () => {
 form.addEventListener("submit", async event => {
   event.preventDefault();
   const plan = selectedPlan();
-  if (!plan || checking) return;
+  if (!purchasesOpen || !plan || checking) return;
   invalidate();
   const version = sequence;
   const promotion = plan.kind === "one-time" ? promo.value.trim() : "";
@@ -275,7 +282,7 @@ form.addEventListener("submit", async event => {
 });
 
 checkout.addEventListener("click", async () => {
-  if (!approved) return;
+  if (!purchasesOpen || !approved) return;
   const request = approved;
   checkout.disabled = true;
   try {
