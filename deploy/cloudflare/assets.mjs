@@ -41,6 +41,7 @@ export const READER_ASSETS = Object.freeze([
   ["signup.mjs", "/static/signup.mjs"],
   ["signup.css", "/static/signup.css"],
   ["signup-art/letter.webp", "/static/signup-art/letter.webp"],
+  ["signup-art/letter-banner.webp", "/static/signup-art/letter-banner.webp"],
   ["signup-art/cormorant-medium.woff", "/static/signup-art/cormorant-medium.woff"],
   ["signup-art/cormorant-medium-italic.woff", "/static/signup-art/cormorant-medium-italic.woff"],
   ["signup-art/dm-sans.woff", "/static/signup-art/dm-sans.woff"],
