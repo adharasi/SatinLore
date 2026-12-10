@@ -25,7 +25,7 @@ A credit represents $0.01 of measured Luna API spend. The meter counts actual bi
 | Plus top-up | $9.49 once | 200 | $2.00 |
 | Stock-up top-up | $17.99 once | 400 | $4.00 |
 
-Included credits are used first and expire at the end of each paid period. Top-ups carry over. Paid Nocturne access starts at zero. Keep the catalog default to use the values above.
+Included credits are used first and expire at the end of each paid period. Top-ups carry over. New readers receive 100 welcome credits when they verify their email. Keep the catalog default to use the values above.
 
 1. In the OpenAI API platform, create a production project and dedicated service-account key for this reader. Use separate test credentials and projects where possible. Add the production key to the reader Worker as a runtime secret named `OPENAI_API_KEY`. Set an OpenAI project budget and alerts. A project budget is an alert threshold and requests can continue after it is reached. Use the Worker cap below to stop new launch requests. [OpenAI project settings](https://help.openai.com/en/articles/9186755-managing-your-work-in-the-api-platform-with-projects)
 2. Set these as **Text** in Cloudflare. All monetary caps use nano-USD, with 1,000,000,000 nano-USD per $1.
@@ -33,9 +33,9 @@ Included credits are used first and expire at the end of each paid period. Top-u
    | Variable | Suggested initial value | Effect |
    | --- | ---: | --- |
    | `LAUNCH_AI_COST_METERING_ENABLED` | `true` | Applies the priced ledger to public Nocturne. |
-   | `LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD` | `50000000000` | $50 of public Nocturne spend per UTC calendar month across accounts. Choose the threshold you are willing to fund. |
+   | `LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD` | `100000000000` | The public reader reserves at most $100 across accounts per UTC month. Missing or zero disables new public Nocturne calls. A lower configured value takes precedence. |
    | `LAUNCH_AI_MONTHLY_CAP_NANO_USD` | `10000000000` | $10 per verified reader per UTC month. It covers both subscription and top-up credits. |
-   | `LAUNCH_AI_TRIAL_NANO_USD` | `0` | No free paid-inference allowance. |
+   | `LAUNCH_AI_TRIAL_NANO_USD` | `0` | Additional legacy trial allowance. Leave at zero for the verified-signup launch. |
    | `LAUNCH_AI_ACCOUNT_REQUESTS_PER_DAY` | `100` | Daily request count for each reader. |
    | `LAUNCH_AI_APP_REQUESTS_PER_DAY` | `1000` | Daily application request count. |
    | `LAUNCH_AI_APP_REQUESTS_PER_MONTH` | `15000` | Monthly application request count. |

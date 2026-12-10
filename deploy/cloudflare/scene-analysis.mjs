@@ -662,8 +662,8 @@ export async function handleSceneAnalysis(request, env, { config, session, rever
   const available = analysisConfigured(key, budget);
   const publicReader = session.authMode === "email";
   const metered = publicReader && (env.LAUNCH_AI_COST_METERING_ENABLED === "true" || env.LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD !== undefined);
-  const betaUnmetered = env.BETA_PREVIEW_PREFIX === "/beta" && (!metered || !launchUsage?.enabled);
-  if (betaUnmetered || (publicReader && env.LAUNCH_AI_PAUSED === "true")) {
+  const unmeteredReader = (env.BETA_PREVIEW_PREFIX === "/beta" || publicReader) && (!metered || !launchUsage?.enabled);
+  if (unmeteredReader || (publicReader && env.LAUNCH_AI_PAUSED === "true")) {
     if (read) return Response.json({ available: false });
     return failure("unavailable", 503, "Nocturne is temporarily paused. The local analysis is still available.");
   }
