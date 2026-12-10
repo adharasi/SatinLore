@@ -3,3 +3,6 @@
   .filters label{grid-template-columns:minmax(0,1fr)}
   .filters select{width:100%;min-width:0}
 }
+
+#review-graph [data-playhead] { stroke: var(--focus); }
+#review-graph text { fill: var(--secondary); }
