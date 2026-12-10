@@ -594,7 +594,7 @@ function display(state = latest) {
   $("connect").hidden = state.connected && !reconnect;
   const live = state.mode === "lovense";
   const connectLabel = live ? (reconnect ? "Reconnect toy" : "Pair your toy") : `${reconnect ? "Reconnect" : "Connect"} ${state.deviceLabel ?? "Lush simulator"}`;
-  text("connect", reconnect ? "Reconnect" : live ? "Pair toy" : "Simulator");
+  text("connect", reconnect ? "Reconnect" : live ? connectLabel : "Simulator");
   $("connect").setAttribute("aria-label", connectLabel);
   $("connect").title = connectLabel;
   $("disconnect").hidden = !state.connected || reconnect;
@@ -615,7 +615,7 @@ function display(state = latest) {
   else if (!story) readiness = liveReader ? "Add a story or pair your toy." : "Add a story or connect your toy.";
   else if (!story.model.analysisReady) readiness = story.model.analysisStatus === "error" ? "Analysis needs attention. Open Advanced in Reading controls and choose Analyse again." : "Preparing story suggestions. You can keep reading while you wait.";
   else if (nocturneOperation) readiness = "Nocturne is reviewing scene cues. Start is available when it finishes.";
-  else if (!state.connected) readiness = live ? "Choose Pair toy to connect your toy." :
+  else if (!state.connected) readiness = live ? "Choose Pair your toy to get started." :
     "Choose Simulator to try this story, or connect your own toy.";
   else if (!navigator.locks) readiness = "Start needs browser Web Locks. Use a current browser over HTTPS or localhost; reading still works here.";
   else if (state.mode === "lovense" && state.canStart === false) readiness = state.reason || "Connect your toy and finish the short movement check before you choose Start.";

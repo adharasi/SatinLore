@@ -87,7 +87,7 @@ export function mountExperienceDialog({document, openDialog, closeDialog, save, 
     if (!active || node("save").disabled || node("save").hidden) return;
     if (active.preview) {
       node("heading").textContent = "Setup preview complete";
-      node("intro").textContent = "When you’re ready, choose Connect toy in the reader.";
+      node("intro").textContent = "When you’re ready, choose Connect your toy in the reader.";
       node("questions").hidden = true;
       node("save").hidden = true;
       node("later").textContent = "Back to Settings";
