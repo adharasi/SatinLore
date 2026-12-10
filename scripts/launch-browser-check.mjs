@@ -190,7 +190,7 @@ try {
   await page.locator("#public-code").fill(codes[0]);
   await page.locator("#public-verify-code").click();
   await expect(page.locator("#public-account-status")).toContainText("Email verified");
-  assert.equal(new URL(page.url()).pathname, "/signup");
+  assert.equal(new URL(page.url()).pathname, "/login");
   await page.locator("#public-password").fill(password);
   await page.locator("#public-login").click();
   await page.waitForURL(`${app}${link}`);
@@ -358,6 +358,17 @@ try {
   await page.locator("#public-show-change-password").click();
   await page.locator("#public-current-password").fill(password);
   await page.locator("#public-new-password").fill(nextPassword);
+  const confirm = page.locator("#public-change-password-form").getByLabel("Confirm new password", {exact: true});
+  await expect(confirm).toHaveAttribute("autocomplete", "new-password");
+  await confirm.fill(password);
+  await page.getByRole("button", {name: "Show password confirmation"}).click();
+  await expect(confirm).toHaveAttribute("type", "text");
+  await expect(page.locator("#public-current-password")).toHaveAttribute("type", "password");
+  await page.locator("#public-change-password").click();
+  await expect(confirm).toBeFocused();
+  await expect(page.locator("#public-change-match-error")).toContainText("don’t match");
+  await confirm.fill(nextPassword);
+  await expect(page.locator("#public-change-match-error")).toBeHidden();
   await page.locator("#public-change-password").click();
   await expect(page.locator("#public-account-status")).toContainText(/password changed/i);
   assert.deepEqual(errors, []);
