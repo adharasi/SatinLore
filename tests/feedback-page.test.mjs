@@ -39,10 +39,12 @@ function feedbackPage(t, {unavailable = false, basePath = ""} = {}) {
   const source = readFileSync(new URL("../app/static/feedback.mjs", import.meta.url), "utf8")
     .replace(/^import .+;\s*$/gm, "").replace(/^export /gm, "")
     .replace('if (typeof document !== "undefined") initializeFeedbackPage();', "");
-  const context = vm.createContext({ document, window: { addEventListener() {} }, appPath: path => appPath(path, document), appFetch: scopedFetch, HostedAccessGuard: Guard, createStoryId, TextEncoder, AbortController, setTimeout: () => 1, clearTimeout() {}, console });
+  const windowEvents = new Map(), reloads = [];
+  const window = {addEventListener: (type, listener) => windowEvents.set(type, listener), location: {reload: () => reloads.push(true)}};
+  const context = vm.createContext({ document, window, appPath: path => appPath(path, document), appFetch: scopedFetch, HostedAccessGuard: Guard, createStoryId, TextEncoder, AbortController, setTimeout: () => 1, clearTimeout() {}, console });
   vm.runInContext(source + "\nglobalThis.pageFixture = initializeFeedbackPage();", context);
   t.after(() => context.pageFixture.guard.destroy());
-  return { nodes, writes, access: callback => { access = callback; }, write: callback => { write = callback; }, async settle() { await nextTurn(0); await nextTurn(0); } };
+  return { nodes, writes, reloads, fire: (name, event = {}) => windowEvents.get(name)?.(event), access: callback => { access = callback; }, write: callback => { write = callback; }, async settle() { await nextTurn(0); await nextTurn(0); } };
 }
 
 test("the real feedback form locks its draft while saving and resets only after a valid acknowledgement", async t => {
@@ -59,7 +61,7 @@ test("the real feedback form locks its draft while saving and resets only after 
   assert.match(page.nodes.get("feedback-send-status").textContent, /feedback is saved/);
   assert.equal(page.nodes.get("feedback-message").disabled, false);
 });
-test("beta feedback saves locally scoped records and returns denied users to the beta reader", async t => {
+test("beta feedback saves locally scoped records and returns signed-out readers to beta sign-in", async t => {
   const page = feedbackPage(t, {basePath: "/beta"}); await page.settle();
   page.nodes.get("feedback-message").value = "Beta feedback fixture.";
   await page.nodes.get("feedback-form").dispatch("submit");
@@ -67,7 +69,23 @@ test("beta feedback saves locally scoped records and returns denied users to the
   page.access(async () => new Response(null, {status: 401}));
   await page.nodes.get("feedback-refresh").click();
   await page.settle();
-  assert.equal(page.nodes.get("feedback-access").children.at(-1).href, "/beta/?sign-in=feedback");
+  assert.equal(page.nodes.get("feedback-access").children.find(node => node.tagName === "A").href, "/beta/login?next=feedback");
+});
+test("guest support offers sign-in and hides private feedback until access returns", async t => {
+  const page = feedbackPage(t);
+  await page.settle();
+  page.access(async () => Response.json({authenticated: false, expiresAt: null}));
+  await page.nodes.get("feedback-refresh").click();
+  await page.settle();
+  assert.equal(page.nodes.get("feedback-members").hidden, true);
+  assert.equal(page.nodes.get("feedback-reader-link").hidden, true);
+  assert.equal(page.nodes.get("feedback-access").children.find(node => node.tagName === "A").href, "/login?next=feedback");
+  page.access(async () => Response.json({authenticated: true, expiresAt: Date.now() + 3600000}));
+  await page.nodes.get("feedback-access").children.find(node => node.tagName === "BUTTON").click();
+  await page.settle();
+  assert.equal(page.nodes.get("feedback-members").hidden, false);
+  assert.equal(page.nodes.get("feedback-reader-link").hidden, false);
+  assert.equal(page.writes.length, 0);
 });
 test("a failed real form request preserves the draft and never renders saved feedback", async t => {
   const page = feedbackPage(t); await page.settle();
@@ -99,4 +117,34 @@ test("an unavailable real feedback service keeps send, export and delete disable
   for (const id of ["feedback-send", "feedback-download", "feedback-delete-open"]) assert.equal(page.nodes.get(id).disabled, true);
   assert.match(page.nodes.get("feedback-history-status").textContent, /could not confirm/);
   assert.equal(page.writes.length, 0);
+});
+
+test("private feedback and pending deletion clear on suspension or an account switch", async t => {
+  for (const basePath of ["", "/beta"]) {
+    const page = feedbackPage(t, {basePath});
+    await page.settle();
+    const node = id => page.nodes.get("feedback-" + id);
+    node("message").value = "Unsaved draft";
+    await node("delete-open").click();
+    node("delete-confirm").checked = true;
+    assert.equal(node("delete-dialog").open, true);
+    page.fire("pagehide");
+    assert.equal(node("members").hidden, true);
+    assert.equal(node("delete-dialog").open, false);
+    assert.equal(node("delete-confirm").checked, false);
+    assert.equal(node("list").children.length, 0);
+    assert.equal(node("message").value, "Unsaved draft");
+    page.fire("pageshow", {persisted: true});
+    await page.settle();
+    assert.equal(node("members").hidden, false);
+    const key = "satinlore.public-session-change";
+    page.fire("storage", {key: basePath ? key : "preview." + key});
+    assert.equal(page.reloads.length, 0);
+    assert.equal(node("message").value, "Unsaved draft");
+    page.fire("storage", {key: basePath ? "preview." + key : key});
+    assert.equal(node("members").hidden, true);
+    assert.equal(node("message").value, "");
+    assert.equal(page.reloads.length, 1);
+    assert.equal(page.writes.length, 0);
+  }
 });

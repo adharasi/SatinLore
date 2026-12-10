@@ -1,12 +1,15 @@
 html { scroll-padding: 24px; }
 .help-header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px clamp(16px,4vw,48px); border-bottom:1px solid var(--separator); background:var(--surface); }
-.help-brand { font:1.6rem/1.2 var(--serif); color:var(--text); text-decoration:none; letter-spacing:-.05em; }
-.help-brand span { color:var(--action); }
+.help-header > a { font:1.6rem/1.2 var(--serif); color:var(--text); text-decoration:none; letter-spacing:-.05em; }
+
 .help-header nav { display:flex; flex-wrap:wrap; gap:8px 24px; }
 .help-header nav a { display:inline-flex; align-items:center; min-height:44px; font-size:.875rem; }
 .help-main { max-width:1000px; margin:0 auto; padding:clamp(24px,6vw,64px) clamp(16px,4vw,36px); }
 .help-main > h1 { max-width:760px; }
-.help-intro { color:var(--secondary); max-width:690px; font-size:1.0625rem; line-height:1.8; margin-bottom:32px; }
+.help-topics { display:flex; flex-wrap:wrap; gap:0 22px; margin:0 0 24px; }
+.help-topics a { display:inline-flex; align-items:center; min-height:44px; text-underline-offset:4px; }
+.help-main summary { cursor:pointer; padding-block:12px; color:var(--action); }
+.help-card details { border-top:1px solid var(--separator); margin-top:14px; }
 .help-card { padding:clamp(20px,4vw,32px); margin-bottom:20px; background:var(--surface); border:1px solid var(--separator); border-radius:12px; }
 .help-card h2 { margin-bottom:20px; }
 .help-card p, .help-card li, .help-card dd { line-height:1.75; }
@@ -26,4 +29,4 @@ html { scroll-padding: 24px; }
 .help-footer output { overflow-wrap:anywhere; }
 .help-footer a { display:inline-flex; align-items:center; min-height:44px; }
 .help-footer p { margin-bottom:4px; }
-@media(max-width:480px) { .help-header { gap:8px; flex-wrap:wrap; } .help-header nav { gap:16px; } .help-card td,.help-card th { padding-inline:4px; } }
+@media(max-width:480px) { .help-header { gap:8px; flex-wrap:wrap; } .help-header nav { gap:0 16px; } .help-card td,.help-card th { padding-inline:4px; } }
