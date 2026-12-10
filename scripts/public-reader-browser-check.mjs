@@ -193,6 +193,35 @@ async function checkCodeCorrection(page, field, submit) {
   await expect(field).toHaveValue(code);
 }
 
+async function checkResetConfirmation(page, posts) {
+  const first = page.locator("#public-reset-password");
+  const confirm = page.locator("#public-reset-confirm-password");
+  const show = page.locator("#public-reset-show-password");
+  const resetCode = page.locator("#public-reset-code");
+  for (const field of [first, confirm]) {
+    await expect(field).toHaveAttribute("autocomplete", "new-password");
+    await expect(field).toHaveAttribute("type", "password");
+  }
+  await resetCode.fill(code);
+  await first.fill(replacementPassword);
+  await confirm.fill("different synthetic passphrase");
+  await show.focus();
+  await show.press("Space");
+  for (const field of [first, confirm]) await expect(field).toHaveAttribute("type", "text");
+  await show.press("Space");
+  for (const field of [first, confirm]) await expect(field).toHaveAttribute("type", "password");
+
+  const priorRequests = posts.filter(entry => entry.path === "/api/auth/reset").length;
+  await page.locator("#public-reset").click();
+  await expect(confirm).toBeFocused();
+  await expect(page.locator("#public-reset-match-error")).toHaveText(/match|same password/i);
+  await expect(resetCode).toHaveValue(code);
+  await expect(first).toHaveValue(replacementPassword);
+  assert.equal(posts.filter(entry => entry.path === "/api/auth/reset").length, priorRequests,
+    "A local mismatch cannot consume a reset code.");
+  await confirm.fill(replacementPassword);
+}
+
 async function checkExpiredResends() {
   const {context, page} = await browserPage(375);
   let limited = true;
@@ -422,7 +451,7 @@ try {
   await page.locator("#public-show-forgot").click();
   await page.locator("#public-forgot-email").fill(email);
   await page.locator("#public-forgot").click();
-  await page.locator("#public-reset-password").fill(replacementPassword);
+  await checkResetConfirmation(page, posts);
   await checkCodeCorrection(page, page.locator("#public-reset-code"), page.locator("#public-reset"));
   await page.locator("#public-reset").click();
   await expect(page.locator("#public-account-status")).toContainText("Password changed");
@@ -572,10 +601,11 @@ try {
   await direct.page.locator("#public-show-forgot").click();
   await expect(direct.page.locator("#public-forgot-email")).toHaveValue(email);
   await direct.page.locator("#public-forgot").click();
-  await direct.page.locator("#public-reset-code").fill(code);
-  await direct.page.locator("#public-reset-password").fill(replacementPassword);
+  await checkResetConfirmation(direct.page, direct.posts);
   await direct.page.locator("#public-reset").click();
   await expect(direct.page.locator("#public-account-status")).toContainText("Password changed");
+  const resets = direct.posts.filter(entry => entry.path === "/api/auth/reset");
+  assert.deepEqual(resets.map(entry => entry.body), [{challenge, code, password: replacementPassword}]);
   await direct.page.locator("#public-password").fill(replacementPassword);
   await direct.page.locator("#public-login").click();
   await direct.page.waitForURL(origin + "/");

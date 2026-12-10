@@ -309,6 +309,10 @@
       <label for="public-reset-code">Six-digit code</label><input id="public-reset-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="32" aria-describedby="public-account-status" title="Enter the six digits from your email." required>
       <label for="public-reset-password">New password</label><input id="public-reset-password" name="password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="public-reset-password-help" required>
       <p id="public-reset-password-help" class="note">Use 15 to 128 characters.</p>
+      <label for="public-reset-confirm-password">Confirm new password</label>
+      <input id="public-reset-confirm-password" name="confirm-password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="public-reset-match-error" required>
+      <p id="public-reset-match-error" class="note" role="status" data-error hidden></p>
+      <button id="public-reset-show-password" class="quiet-control" type="button" aria-controls="public-reset-password public-reset-confirm-password" aria-pressed="false" hidden>Show new passwords</button>
       <div class="dialog-actions"><button id="public-reset" type="submit" class="primary">Reset password</button></div>
       <div class="public-account-links"><button id="public-reset-back" type="button" class="quiet-control">Change email</button><button id="public-resend-reset" type="button" class="quiet-control">Send a new code</button></div>
     </form>

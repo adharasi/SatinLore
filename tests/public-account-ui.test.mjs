@@ -142,9 +142,16 @@ test("guest reading, password sign-in and password recovery preserve the reader"
   assert.equal(node("public-reset-form").hidden, false);
   node("public-reset-code").value = "123456";
   node("public-reset-password").value = replacementPassword;
+  node("public-reset-confirm-password").value = originalPassword;
+  await submit("public-reset-form");
+  assert.equal(node("public-reset-code").value, "123456");
+  assert.equal(calls.some(call => call.action === "reset"), false);
+  assert.match(node("public-reset-match-error").textContent, /don’t match/);
+  node("public-reset-confirm-password").value = replacementPassword;
   await submit("public-reset-form");
   assert.deepEqual(calls.at(-1), {action: "reset", body: {challenge: "recover", code: "123456", password: replacementPassword}});
   assert.equal(node("public-reset-password").value, "");
+  assert.equal(node("public-reset-confirm-password").value, "");
   assert.equal(app.read("hasVerifiedAccess()"), false, "Resetting a password must not sign in.");
   node("public-password").value = originalPassword;
   await submit("public-login-form");

@@ -1,5 +1,5 @@
 import {appBasePath, appFetch, appPath} from "./access.mjs";
-import {accountContinuation, focusRejectedCode, prepareCodeEntry, requestAccount, validCode, validPassword} from "./reader/public-account.mjs";
+import {accountContinuation, focusRejectedCode, mountResetPasswords, prepareCodeEntry, requestAccount, validCode, validPassword} from "./reader/public-account.mjs";
 
 const unavailable = "SatinLore couldn’t check your account. Try again.";
 
@@ -14,6 +14,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
   const email = node("public-email"), password = node("public-password"), remember = node("public-remember");
   const forgotEmail = node("public-forgot-email"), resetCode = node("public-reset-code"), resetPassword = node("public-reset-password");
   const resetResend = node("public-resend-reset");
+  const resetPasswords = mountResetPasswords(document);
   for (const field of [code, resetCode]) prepareCodeEntry(field, status);
   const initialView = window.location.pathname?.endsWith("/login") ? "login" : "register";
   const showPassword = node("signup-show-password");
@@ -152,12 +153,12 @@ export function mountSignupPage({document, window, request = (action, body) => r
     challenge = value.challenge; challengeEmail = address;
     registrationPassword.value = ""; confirmation.value = ""; code.value = ""; adult.checked = false; terms.checked = false;
     resetCode.value = "";
-    if (!renewingReset) resetPassword.value = "";
+    resetPasswords.reset({keepValues: renewingReset});
     waitToResend(value.resendAfter || 60);
     show(nextView, "If the code doesn’t arrive, check your spam folder or request another code after a minute.");
   }
   function clearChallenge() {
-    clearTimer(timer); challenge = ""; challengeEmail = ""; code.value = ""; resetCode.value = ""; resetPassword.value = ""; canResend = false;
+    clearTimer(timer); challenge = ""; challengeEmail = ""; code.value = ""; resetCode.value = ""; resetPasswords.reset(); canResend = false;
   }
   function submit(form, handler) {
     forms[form][0].addEventListener("submit", event => {
@@ -252,6 +253,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
     if (!validPassword(resetPassword.value)) {
       report("Choose a password with 15 to 128 characters.", true); resetPassword.focus(); return;
     }
+    if (!resetPasswords.matches()) return;
     return perform("Saving your new password…", async () => {
       const result = await request("reset", {challenge, code: resetCode.value, password: resetPassword.value});
       if (result?.reset !== true) throw Error();
