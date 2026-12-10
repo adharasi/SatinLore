@@ -9,6 +9,14 @@ test("accounts and cloud libraries use real SQLite transactions, cross-user isol
   const mf = new Miniflare({ modulesRoot: root, modules: [
     { type: "ESModule", path: root + "account-test-worker.mjs", contents: `
       export { ReaderAccount } from "./deploy/cloudflare/accounts.mjs";
+      export class FixtureReaderAuth {
+        async fetch(request) {
+          const {subject, revision} = await request.json();
+          const expected = request.method === "POST" && request.url === "https://reader-auth.internal/revoke" &&
+            subject === "email-v1:" + "a".repeat(64) && revision === 1;
+          return Response.json({}, {status: expected ? 200 : 400});
+        }
+      }
       // Synthetic runtime fixture only. Production derives the namespace from verified Access claims.
       export default { fetch(request, env) {
         const url = new URL(request.url), headers = new Headers(request.headers);
@@ -26,6 +34,7 @@ test("accounts and cloud libraries use real SQLite transactions, cross-user isol
     })),
   ], compatibilityDate: "2026-05-22", cf: false, port: 0, inspectorPort: 0, durableObjects: {
     READER_ACCOUNTS: { className: "ReaderAccount", useSQLite: true },
+    PUBLIC_READER_AUTH: { className: "FixtureReaderAuth", useSQLite: true },
   } });
   t.after(() => mf.dispose());
   const call = (path, body, user = "one", headers = {}) => mf.dispatchFetch("https://app.satinlore.com" + path, {
@@ -113,7 +122,10 @@ test("accounts and cloud libraries use real SQLite transactions, cross-user isol
     assert.equal(response.status, i < 3 ? 200 : 413, "Bound the aggregate even when individual stories are valid.");
   }
   assert.equal((await (await cloud(library)).json()).stories.length, 3);
-  assert.equal((await cloud("/api/account/delete", { confirm: true, expectedRevision: 1 })).status, 200);
+  assert.equal((await cloud("/api/account/delete", { confirm: true, expectedRevision: 1 })).status, 403,
+    "Email deletion requires the identity derived by the outer Worker.");
+  assert.equal((await cloud("/api/account/delete", { confirm: true, expectedRevision: 1 },
+    { "X-SatinLore-Deletion-Subject": "email-v1:" + "a".repeat(64) })).status, 200);
   assert.deepEqual((await (await cloud("/api/account/data")).json()).library, { revision: 0, stories: [], preferences: null });
   assert.equal((await cloud("/api/account", { action: "create", adult: true, expectedRevision: 2 })).status, 201);
   assert.notEqual((await (await cloud(library)).json()).owner, owner);
