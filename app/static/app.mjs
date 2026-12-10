@@ -15,6 +15,7 @@ import {FolderStore, selectFolderStories} from "./reader/folders.mjs";
 import {WebStoryImporter, identifyStoryUrl, readStoryFile} from "./reader/web-import.mjs";
 import {createSetupFlow} from "./reader/setup-flow.mjs";
 import {ReaderAccountClient, mountAccountWorkspace} from "./reader/account-workspace.mjs";
+import {mountAccountDownload} from "./reader/account-download.mjs";
 import {AccountLibrary} from "./reader/account-library.mjs";
 import {DEFAULT_EXPERIENCE, validateExperience} from "./reader/experience-preferences.mjs";
 import {mountExperienceDialog} from "./reader/experience-dialog.mjs";
@@ -2492,6 +2493,7 @@ async function refreshPublicCreditBalance() {
 function updatePublicSession(signedIn) {
   if (publicSignedIn === signedIn) return;
   publicSignedIn = signedIn;
+  updateAccountDownload?.(signedIn);
   if (!signedIn || $("public-account-dialog")?.open) void refreshPublicCreditBalance();
   publicAccount?.update(signedIn);
   text("open-account-welcome", signedIn ? "Manage account" : "Sign in");
@@ -2509,6 +2511,15 @@ function updatePublicSession(signedIn) {
 }
 
 const readerPage = document.querySelector('meta[name="satinlore-reader-page"]')?.content;
+const updateAccountDownload = publicMode && readerPage ? mountAccountDownload({
+  document, pageId: readerPage, request: appFetch, feedbackUrl: appPath("/support#data-heading"),
+  owner: () => {
+    const id = accountClient?.snapshot().account?.id;
+    return publicSignedIn && hasVerifiedAccess() && id === accountLibrary.owner ? id : null;
+  },
+  verify: () => hostedAccess.check({fresh: true}),
+  pause: () => pause("Playback paused while you download your data."),
+}) : null;
 let differentReader = false;
 async function checkReaderPage(options) {
   const response = await appFetch("/api/access", {...options,
