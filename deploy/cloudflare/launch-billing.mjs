@@ -388,7 +388,11 @@ export async function handleBillingAdmin(request, env, session, reverify) {
   if (pathname === reconciliationPath || pathname === reconciliationCsvPath) return reconciliation(request, env, url);
   if (search) return json({error: "Use the billing administration controls."}, 400);
   if (request.method === "GET" && pathname === BILLING_ADMIN_API) {
-    return listCommerceRecords(launchCommerceNamespace(env));
+    const records = await listCommerceRecords(launchCommerceNamespace(env));
+    if (!records.ok) return records;
+    return Response.json({...await records.json(), checkout: {
+      sandbox: stripeTestRealm(env), enabled: launchBillingAvailable(env),
+    }}, {headers: {"Cache-Control": "no-store"}});
   }
   const apply = new Map([[`${BILLING_ADMIN_API}/promotion`, savePromotion], [`${BILLING_ADMIN_API}/affiliate`, saveAffiliate]]).get(pathname);
   if (request.method !== "POST" || !apply) return json({error: "Not found."}, 404);

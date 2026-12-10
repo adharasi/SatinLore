@@ -661,7 +661,12 @@ export class SatinLoreCommerce {
       currency: row.currency, amountMinor: row.amount, refundedMinor: row.refunded_amount, grantedCredits: row.starts_at === null ? 0 : row.credits,
       affiliateCode: row.affiliate, commissionMinor: row.commission_amount, reviewReason: row.review_reason,
       status: row.review_reason ? "requires-review" : row.starts_at === null ? "pending-period-link" : "linked"}));
-    return json({promotions, affiliates, checkouts, subscriptionCharges});
+    const activity = this.rows(`SELECT currency,
+      SUM(CASE WHEN kind IN ('purchase','subscription-initial','subscription-rebill') THEN amount ELSE 0 END) AS charges,
+      SUM(CASE WHEN kind='refund' THEN amount ELSE 0 END) AS refunds,
+      SUM(CASE WHEN kind='chargeback' THEN amount ELSE 0 END) AS chargebacks
+      FROM commerce_events WHERE recorded_at>=? AND recorded_at<=? GROUP BY currency ORDER BY currency`, now - 30 * DAY_MS, now);
+    return json({promotions, affiliates, checkouts, subscriptionCharges, activity});
   }
 
   reconcilePayments(value, now) {
