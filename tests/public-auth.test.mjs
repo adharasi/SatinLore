@@ -211,6 +211,7 @@ test("password registration, verification, login and recovery run on SQLite with
   }
   assert.equal(page.headers.get("Cache-Control"), "no-store");
   assert.equal(page.headers.get("ETag"), null);
+  assert.doesNotMatch(await (await request("/support")).text(), /satinlore-reader-page/);
   const guest = { authenticated: false, expiresAt: null };
   assert.deepEqual(await (await request("/api/access")).json(), guest);
   for (const path of ["/api/account", "/api/account/library", "/api/lovense/status", "/api/scene-analysis", "/api/feedback", "/device-bridge"]) {
@@ -300,6 +301,26 @@ test("password registration, verification, login and recovery run on SQLite with
   assert.equal(account.presets.length, 0);
   assert.equal((await usage(cookie)).credits.trial, 0, "A previously stored passwordless reader earns no new signup grant.");
   const pageHeaders = {"X-SatinLore-Reader-Page": pageCheck};
+  const support = await request("/support", {cookie});
+  assert.equal(support.headers.get("Cache-Control"), "no-store");
+  const supportPage = (await support.text()).match(/name="satinlore-reader-page" content="([^"]+)"/)?.[1];
+  assert.ok(supportPage);
+  assert.notEqual(supportPage, pageCheck);
+  const supportHeaders = {"X-SatinLore-Reader-Page": supportPage};
+  const note = {idempotencyKey: crypto.randomUUID(), category: "idea", message: "A synthetic navigation note.", rating: null};
+  const feedbackActions = [["/api/feedback"], ["/api/my-data"], ["/api/feedback", note], ["/api/my-data/delete", {confirm: true}]];
+  for (const [path, body] of feedbackActions) {
+    assert.equal((await request(path, {cookie, body})).status, 403);
+    assert.equal((await request(path, {cookie, body, headers: {...supportHeaders, "Sec-Fetch-Site": "cross-site"}})).status, 403);
+  }
+  assert.equal((await request("/api/feedback", {cookie, headers: supportHeaders, body: note})).status, 201);
+  const history = await (await request("/api/feedback", {cookie, headers: pageHeaders})).json();
+  assert.equal(history.feedback[0].message, note.message);
+  const notes = await request("/api/my-data", {cookie, headers: supportHeaders});
+  assert.equal(notes.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual((await notes.json()).feedback, history.feedback);
+  assert.equal((await request("/api/my-data/delete", {cookie, headers: supportHeaders, body: {confirm: true}})).status, 200);
+  assert.deepEqual((await (await request("/api/feedback", {cookie, headers: supportHeaders})).json()).feedback, []);
   const saved = await request("/api/presets", { cookie, headers: pageHeaders, body: {
     expectedRevision: account.revision, preset: {
       id: crypto.randomUUID(), name: "Synthetic setting", toy: "flexer", scope: "account", storyId: null, mode: "story",
@@ -512,6 +533,9 @@ test("password registration, verification, login and recovery run on SQLite with
   }
   for (const path of ["/api/account", "/api/account/library", "/api/account/data"]) {
     assert.equal((await request(path, {cookie: returningCookie, headers: pageHeaders})).status, 409);
+  }
+  for (const [path, body] of feedbackActions) {
+    assert.equal((await request(path, {cookie: returningCookie, body, headers: supportHeaders})).status, 409);
   }
   const currentPage = await (await request("/", {cookie: returningCookie})).text();
   const currentMarker = currentPage.match(/name="satinlore-reader-page" content="([^"]+)"/)?.[1];

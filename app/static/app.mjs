@@ -121,6 +121,7 @@ let nocturneReady = null, checkingNocturne = false, nocturneOperation = null;
 let nextStoryModel = "loom";
 let analysisPresentation = {model: null, generation: null, hasActivity: false};
 let hostedAccess = null;
+let accountDeleted = false;
 let hostedAccessReady = !hostedMode;
 const hasVerifiedAccess = () => !hostedMode || Boolean(hostedAccessReady && hostedAccess?.isAuthorized());
 const canStartHere = () => hasVerifiedAccess();
@@ -2292,13 +2293,14 @@ document.addEventListener("visibilitychange", () => {
     clearAllNocturneContext();
     if (currentStory()) syncReaderMapping(currentStory());
     hostedAccess?.suspend();
-  } else if (hostedAccess) void hostedAccess.resume();
+  } else if (hostedAccess && !accountDeleted) void hostedAccess.resume();
   controller.setVisible(!document.hidden);
 });
 window.addEventListener("pagehide", () => { if (setupFlow?.snapshot().active) setupFlow.cancel(); cancelImport(); pause("Page closed."); clearAllNocturneContext(); closeDialogs(); hostedAccess?.suspend(); });
-window.addEventListener("pageshow", () => { if (hostedAccess && !document.hidden) void hostedAccess.resume(); });
+window.addEventListener("pageshow", () => { if (hostedAccess && !accountDeleted && !document.hidden) void hostedAccess.resume(); });
 window.addEventListener("storage", event => {
   if (publicMode && event.key === sessionChangeKey) {
+    if (accountDeleted) return;
     if (latest.mode === "lovense") controller.disconnect();
     hostedAccess.suspend();
     updatePublicSession(false);
@@ -2531,6 +2533,14 @@ async function checkReaderPage(options) {
 function lockReader(state) {
   const root = document.documentElement;
   const panel = $("reader-lock");
+  if (accountDeleted) {
+    root.dataset.readerLocked = "deleted";
+    panel.hidden = false;
+    $("reader-lock-login").hidden = $("reader-lock-retry").hidden = $("reader-lock-switch").hidden = true;
+    text("reader-lock-heading", "Account deleted");
+    text("reader-lock-message", "You’re signed out on all devices. Stories saved on this browser and feedback you submitted are separate.");
+    return;
+  }
   if (state.allowed) {
     delete root.dataset.readerLocked;
     panel.hidden = true;
@@ -2713,11 +2723,16 @@ if (document.createElementNS) {
     publicMode, allowSimulation: !liveReader, onSignIn: () => publicAccount?.open($("public-account")),
     onDeleted: () => {
       if (publicMode) {
-        hostedAccess.suspend();
+        // A hidden modal would still make Home inert, including on an empty reader.
+        closeDialogs();
+        publicAccount.close();
+        accountDeleted = true;
+        hostedAccess.destroy();
         updatePublicSession(false);
         announceSessionChange();
-        if (!document.hidden) void hostedAccess.resume();
-        show("Account deleted. Browser stories and submitted feedback are managed separately.");
+        const heading = $("reader-lock-heading");
+        heading.tabIndex = -1;
+        heading.focus();
       }
     },
     getContext:()=>{

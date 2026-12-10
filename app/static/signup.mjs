@@ -1,5 +1,5 @@
 import {appBasePath, appFetch, appPath} from "./access.mjs";
-import {accountContinuation, focusRejectedCode, mountResetPasswords, passwordError, prepareCodeEntry, requestAccount, validCode} from "./reader/public-account.mjs";
+import {accountContinuation, focusRejectedCode, mountResetPasswords, passwordError, prepareCodeEntry, requestAccount, startResendCountdown, validCode} from "./reader/public-account.mjs";
 
 const unavailable = "SatinLore couldn’t check your account. Try again.";
 
@@ -82,7 +82,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
   else if (feedback) continuation.set("next", "feedback");
   const accountSuffix = billing || feedback ? `?${continuation}` : "";
   const destination = appPath(billing ? `/billing${billingSuffix}` : feedback ? "/support" : "/", document);
-  let view = initialView, challenge = "", challengeEmail = "", busy = false, canResend = false, timer;
+  let view = initialView, challenge = "", challengeEmail = "", busy = false, canResend = false, stopCountdown;
 
   function report(message, error = false) {
     status.textContent = message;
@@ -124,17 +124,12 @@ export function mountSignupPage({document, window, request = (action, body) => r
     forms[view][1].focus();
   }
   function waitToResend(seconds) {
-    clearTimer(timer);
+    stopCountdown?.();
     canResend = false;
-    const until = now() + Math.max(1, Math.min(seconds, 3600)) * 1000;
     const button = view === "reset" || view === "forgot" ? resetResend : resend;
-    function updateLabel() {
-      const remaining = Math.ceil((until - now()) / 1000);
-      button.textContent = remaining > 0 ? "Resend in " + remaining + "s" : "Resend code";
-      if (remaining > 0) timer = setTimer(updateLabel, 1000);
-      else { canResend = true; render(); }
-    }
-    updateLabel();
+    stopCountdown = startResendCountdown(button, seconds, () => {
+      canResend = true; render();
+    }, {now, setTimer, clearTimer});
   }
   async function perform(message, operation, onError) {
     if (busy) return;
@@ -158,7 +153,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
     show(nextView);
   }
   function clearChallenge() {
-    clearTimer(timer); challenge = ""; challengeEmail = ""; code.value = ""; resetCode.value = ""; resetPasswords.reset(); canResend = false;
+    stopCountdown?.(); stopCountdown = undefined; challenge = ""; challengeEmail = ""; code.value = ""; resetCode.value = ""; resetPasswords.reset(); canResend = false;
   }
   function submit(form, handler) {
     forms[form][0].addEventListener("submit", event => {
