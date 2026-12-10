@@ -294,19 +294,19 @@
     <div class="dialog-heading"><h2 id="public-account-heading">Sign in to SatinLore</h2><button id="public-account-close" type="button" class="icon-button" aria-label="Close account">×</button></div>
     <p id="public-account-intro" class="note">Sign in with your email and password. You can read without an account.</p>
     <form id="public-login-form">
-      <label for="public-email">Email address</label><input id="public-email" name="email" type="email" autocomplete="username" maxlength="254" required>
-      <label for="public-password">Password</label><input id="public-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+      <label for="public-email">Email address</label><input id="public-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
+      <label for="public-password">Password</label><input id="public-password" name="password" type="password" autocomplete="current-password" maxlength="256" aria-describedby="public-account-status" required>
       <label class="public-account-check"><input id="public-remember" type="checkbox"> Keep me signed in for 30 days</label>
       <div class="dialog-actions"><button id="public-login" type="submit" class="primary">Sign in</button></div>
       <div class="public-account-links"><a id="public-show-register" href="/signup" target="_blank" rel="noopener" class="quiet-control">Create an account</a><button id="public-show-forgot" type="button" class="quiet-control">Forgot password?</button></div>
     </form>
     <form id="public-forgot-form" hidden>
-      <label for="public-forgot-email">Email address</label><input id="public-forgot-email" name="email" type="email" autocomplete="username" maxlength="254" required>
+      <label for="public-forgot-email">Email address</label><input id="public-forgot-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
       <div class="dialog-actions"><button id="public-forgot" type="submit" class="primary">Send reset code</button></div>
       <div class="public-account-links"><button id="public-forgot-back" type="button" class="quiet-control">Back to sign in</button></div>
     </form>
     <form id="public-reset-form" hidden>
-      <label for="public-reset-code">Six-digit code</label><input id="public-reset-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+      <label for="public-reset-code">Six-digit code</label><input id="public-reset-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="32" aria-describedby="public-account-status" title="Enter the six digits from your email." required>
       <label for="public-reset-password">New password</label><input id="public-reset-password" name="password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="public-reset-password-help" required>
       <p id="public-reset-password-help" class="note">Use 15 to 128 characters.</p>
       <div class="dialog-actions"><button id="public-reset" type="submit" class="primary">Reset password</button></div>

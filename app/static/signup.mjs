@@ -1,5 +1,5 @@
 import {appBasePath, appFetch, appPath} from "./access.mjs";
-import {accountContinuation, requestAccount, validCode, validPassword} from "./reader/public-account.mjs";
+import {accountContinuation, focusRejectedCode, prepareCodeEntry, requestAccount, validCode, validPassword} from "./reader/public-account.mjs";
 
 const unavailable = "SatinLore couldn’t check your account. Try again.";
 
@@ -14,6 +14,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
   const email = node("public-email"), password = node("public-password"), remember = node("public-remember");
   const forgotEmail = node("public-forgot-email"), resetCode = node("public-reset-code"), resetPassword = node("public-reset-password");
   const resetResend = node("public-resend-reset");
+  for (const field of [code, resetCode]) prepareCodeEntry(field, status);
   const initialView = window.location.pathname?.endsWith("/login") ? "login" : "register";
   const showPassword = node("signup-show-password");
   showPassword.hidden = false;
@@ -122,6 +123,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
     node("register-password-status").textContent = node("login-password-status").textContent = "";
     node("confirm-password-status").textContent = "";
     revealPassword(false);
+    code.ariaInvalid = resetCode.ariaInvalid = "false";
     view = nextView;
     report(message);
     render();
@@ -132,7 +134,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
     canResend = false;
     timer = setTimer(() => { canResend = true; render(); }, Math.max(1, Math.min(seconds, 3600)) * 1000);
   }
-  async function perform(message, operation) {
+  async function perform(message, operation, onError) {
     if (busy) return;
     passwordEdit++;
     busy = true; report(message); render();
@@ -141,13 +143,16 @@ export function mountSignupPage({document, window, request = (action, body) => r
       const serviceError = Number.isFinite(error?.retryAfter);
       report(serviceError ? error.message : unavailable, true);
       if (serviceError && error.retryAfter > 0 && challenge) waitToResend(error.retryAfter);
+      onError?.(error);
     } finally { busy = false; render(); }
   }
   function useChallenge(value, address, nextView) {
     if (typeof value?.challenge !== "string" || !value.challenge || value.challenge.length > 512) throw Error();
+    const renewingReset = view === "reset" && nextView === "reset" && challengeEmail === address;
     challenge = value.challenge; challengeEmail = address;
     registrationPassword.value = ""; confirmation.value = ""; code.value = ""; adult.checked = false; terms.checked = false;
-    resetCode.value = ""; resetPassword.value = "";
+    resetCode.value = "";
+    if (!renewingReset) resetPassword.value = "";
     waitToResend(value.resendAfter || 60);
     show(nextView, "If the code doesn’t arrive, check your spam folder or request another code after a minute.");
   }
@@ -184,6 +189,19 @@ export function mountSignupPage({document, window, request = (action, body) => r
       useChallenge(value, address, "verify");
     });
   });
+  function restartChallenge(message) {
+    const registering = view === "verify";
+    (registering ? registrationEmail : forgotEmail).value = challengeEmail;
+    clearChallenge();
+    show(registering ? "register" : "forgot", message);
+  }
+  function codeRejected(error) {
+    if (view === "verify" && error?.status === 409) {
+      restartChallenge("Review the current Terms and re-enter your password to request a new code.");
+    } else if (error?.status === 401) {
+      focusRejectedCode(view === "verify" ? code : resetCode);
+    }
+  }
   submit("verify", () => {
     if (!challenge || !validCode(code.value)) return;
     return perform("Checking your code…", async () => {
@@ -191,19 +209,22 @@ export function mountSignupPage({document, window, request = (action, body) => r
       if (result?.verified !== true) throw Error();
       email.value = challengeEmail; registrationEmail.value = "";
       clearChallenge(); show("login", "Email verified. Sign in with the password you chose."); password.focus();
-    });
+    }, codeRejected);
   });
   function resendCode() {
     if (busy || !challenge || !canResend) return;
     return perform("Sending another code…", async () => useChallenge(
-      await request("resend", {challenge, email: challengeEmail}), challengeEmail, view));
+      await request("resend", {challenge, email: challengeEmail}), challengeEmail, view), error => {
+      if (error?.status === 401 || error?.status === 409) restartChallenge(view === "verify"
+        ? "Re-enter your password and confirm the checkboxes to request a fresh verification code."
+        : "Request a fresh reset code for this email address.");
+    });
   }
   resend.addEventListener("click", resendCode);
   resetResend.addEventListener("click", resendCode);
   node("public-change-email").addEventListener("click", () => {
     if (busy || view !== "verify") return;
-    registrationEmail.value = challengeEmail;
-    clearChallenge(); show("register");
+    restartChallenge("Correct your email address, then re-enter your password and confirm the checkboxes.");
   });
   node("public-show-forgot").addEventListener("click", () => {
     if (busy) return;
@@ -217,8 +238,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
   });
   node("public-reset-back").addEventListener("click", () => {
     if (busy) return;
-    forgotEmail.value = challengeEmail;
-    clearChallenge(); show("forgot");
+    restartChallenge("Check your email address, then request a new reset code.");
   });
   submit("forgot", () => {
     const address = forgotEmail.value.trim();
@@ -237,7 +257,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
       if (result?.reset !== true) throw Error();
       email.value = challengeEmail;
       clearChallenge(); show("login", "Password changed. Sign in with your new password."); password.focus();
-    });
+    }, codeRejected);
   });
   submit("login", () => {
     const address = email.value.trim();
@@ -252,6 +272,8 @@ export function mountSignupPage({document, window, request = (action, body) => r
         window.localStorage.setItem(`${scope}satinlore.public-session-change`, window.crypto.randomUUID());
       } catch { /* The reader checks its session when the tab becomes visible. */ }
       window.location.replace(destination);
+    }, error => {
+      if (error?.status === 401) password.focus();
     });
   });
 
