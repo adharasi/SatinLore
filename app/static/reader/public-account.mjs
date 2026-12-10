@@ -2,6 +2,7 @@ const unavailable = 'Account sign-in could not be reached. Try again.';
 const invalidPassword = 'Choose a password with 15 to 128 characters.';
 export const validCode = value => /^[0-9]{6}$/.test(value);
 export const validPassword = value => {
+  if (typeof value !== 'string' || value.length > 256 || !value.isWellFormed()) return false;
   const normalized = value.normalize('NFC');
   const length = [...normalized].length;
   return length >= 15 && length <= 128 && new TextEncoder().encode(normalized).length <= 512;

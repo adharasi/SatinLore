@@ -3,7 +3,7 @@ import {readFileSync} from "node:fs";
 import test from "node:test";
 import {REGISTRATION_TERMS_VERSION} from "../deploy/cloudflare/public-auth.mjs";
 import {mountSignupPage} from "../app/static/signup.mjs";
-import {signupPath} from "../app/static/reader/public-account.mjs";
+import {signupPath, validPassword} from "../app/static/reader/public-account.mjs";
 
 const page = readFileSync(new URL("../app/static/signup.html", import.meta.url), "utf8");
 const address = "reader@example.invalid", passphrase = "river lantern paper clock";
@@ -47,6 +47,16 @@ function fixture({base = "/beta", billing = true, search = "", pathname = "/sign
     }});
   return {node, calls, destinations, writes, nodes, timers, active: () => active};
 }
+
+test("password guidance matches the server limits after Unicode normalization", () => {
+  assert.equal(validPassword("x".repeat(14)), false);
+  assert.equal(validPassword("x".repeat(15)), true);
+  assert.equal(validPassword("🔐".repeat(128)), true);
+  assert.equal(validPassword("x".repeat(129)), false);
+  assert.equal(validPassword("e\u0301".repeat(14)), false);
+  assert.equal(validPassword("e\u0301".repeat(15)), true);
+  assert.equal(validPassword("a".repeat(15) + "\ud800"), false);
+});
 
 test("beta registration keeps the reader out of view and verifies the address before sign-in", async () => {
   const {node, calls, destinations, writes, nodes, timers, active} = fixture({search: `?ref=fixture&order=${order}&next=billing`});
