@@ -12,8 +12,8 @@ const origin = "https://app.satinlore.com";
 const beta = "https://beta.satinlore.com";
 const fakeHost = "https://satinlore-test.workers.dev";
 const plan = { id: "starter-top-up", name: "Starter Top-up", kind: "one-time", currency: "USD", amountMinor: 499, credits: 1_000_000_000 };
-const monthly = { id: "monthly", name: "SatinLore Monthly", kind: "monthly", currency: "USD", amountMinor: 999,
-  rebillAmountMinor: 999, credits: 2_000_000_000 };
+const monthly = { id: "monthly-reader", name: "SatinLore Reader", kind: "monthly", currency: "USD", amountMinor: 999,
+  rebillAmountMinor: 999, credits: 2_500_000_000 };
 const settings = {
   PRIVATE_APP_ENABLED: "true",
   PUBLIC_APP_ORIGIN: origin,
@@ -203,7 +203,10 @@ test("billing requires the configured app host, launch flags and an unexpired re
     for (const cookie of [undefined, expired, `${owner}; ${owner}`]) await json(request(path, { body, cookie }), 401);
     await json(request(path, { body, assertion }), 401);
   }
-  assert.deepEqual((await json(request(plans, { cookie: owner }))).plans, [monthly, plan,
+  assert.deepEqual((await json(request(plans, { cookie: owner }))).plans, [monthly,
+    { id: "monthly-plus", name: "SatinLore Plus", kind: "monthly", currency: "USD", amountMinor: 1999, rebillAmountMinor: 1999, credits: 5_500_000_000 },
+    { id: "monthly-max", name: "SatinLore Max", kind: "monthly", currency: "USD", amountMinor: 2999, rebillAmountMinor: 2999, credits: 9_000_000_000 },
+    plan,
     { id: "plus-top-up", name: "Plus Top-up", kind: "one-time", currency: "USD", amountMinor: 949, credits: 2_000_000_000 },
     { id: "stock-up", name: "Stock-up", kind: "one-time", currency: "USD", amountMinor: 1799, credits: 4_000_000_000 },
   ]);
@@ -383,6 +386,50 @@ test("only founder can look up FlexPay orders and export the same recorded activ
   assert.deepEqual(afterWindow.activity, []);
 });
 
+test("every subscription discounts credits against all standalone packs and honors its original grant after a catalogue change", async t => {
+  const day = 86_400_000;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-01-05T12:00:00Z") });
+  const {request, owner} = fixture(t);
+  const {plans} = await json(request(BILLING_API + "/plans", {cookie: owner}));
+  const packs = plans.filter(item => item.kind === "one-time");
+  const subscriptions = plans.filter(item => item.kind === "monthly");
+  let previousUnitPrice = Math.min(...packs.map(item => item.amountMinor / item.credits));
+  for (const item of subscriptions) {
+    assert.ok(item.amountMinor / item.credits < previousUnitPrice);
+    assert.ok(item.credits <= 10_000_000_000);
+    previousUnitPrice = item.amountMinor / item.credits;
+  }
+
+  const lowerCap = {LAUNCH_AI_MONTHLY_CAP_NANO_USD: "3000000000"};
+  const limited = await json(request(BILLING_API + "/plans", {cookie: owner, flags: lowerCap}));
+  assert.deepEqual(limited.plans.map(plan => plan.id), [monthly.id, ...packs.map(pack => pack.id)]);
+  await json(request(BILLING_API + "/quote", {cookie: owner, flags: lowerCap, body: {planId: "monthly-max"}}), 400);
+
+  const legacy = {...monthly, id: "monthly", name: "SatinLore Monthly", credits: 2_000_000_000};
+  for (const item of [legacy, ...subscriptions]) {
+    await t.test(item.id, async child => {
+      const {request: api, owner: cookie} = fixture(child, {sessionLifetime: 90 * day});
+      const flags = item === legacy ? {LAUNCH_PLAN_CATALOG: JSON.stringify([item])} : {};
+      const {checkout} = await json(api(BILLING_API + "/checkout", {cookie, flags, body: checkoutForm({}, item)}));
+      const price = (item.amountMinor / 100).toFixed(2);
+      const base = {shopID: settings.VEROTEL_SHOP_ID, type: "subscription", subscriptionType: "recurring",
+        referenceID: checkout.id, saleID: "53501"};
+      const initial = {...base, event: "initial", period: "P1M", nextChargeOn: "2027-02-05",
+        priceAmount: price, priceCurrency: "USD", transactionID: "53502"};
+      const {quote} = await json(api(BILLING_API + "/quote", {cookie, body: {planId: "starter-top-up"}}));
+      assert.equal(quote.kind, "one-time");
+      assert.equal((await api(postback(initial))).status, 200);
+      assert.equal((await api(postback(initial))).status, 200);
+      assert.equal((await json(api(LAUNCH_USAGE_PATH, {cookie}))).subscription.remaining, item.credits);
+      t.mock.timers.setTime(Date.parse("2027-02-05T12:00:00Z"));
+      assert.equal((await api(postback({...base, event: "rebill", amount: price, currency: "USD",
+        nextChargeOn: "2027-03-05", transactionID: "53503"}))).status, 200);
+      assert.equal((await json(api(LAUNCH_USAGE_PATH, {cookie}))).subscription.remaining, item.credits);
+      t.mock.timers.setTime(Date.parse("2027-01-05T12:00:00Z"));
+    });
+  }
+});
+
 test("monthly checkout grants one paid period at a time and waits for Verotel to confirm cancellation", async t => {
   const day = 86_400_000;
   const endOfFirstPeriod = Date.parse("2027-02-01");
@@ -406,7 +453,7 @@ test("monthly checkout grants one paid period at a time and waits for Verotel to
   await json(request(`${subscriptionPath}?id=${randomUUID()}`, { cookie: owner }), 400);
   const { quote } = await json(request(quotePath, { cookie: owner, body: { planId: monthly.id } }));
   assert.deepEqual(quote, { planId: monthly.id, kind: "monthly", currency: "USD", amountMinor: 999,
-    regularAmountMinor: 999, rebillAmountMinor: 999, credits: 2_000_000_000, unit: "nano_usd",
+    regularAmountMinor: 999, rebillAmountMinor: 999, credits: 2_500_000_000, unit: "nano_usd",
     promotionCode: null, affiliateCode: null });
   await json(request(quotePath, { cookie: owner, body: { planId: monthly.id, promo: "FIXTURE" } }), 409);
   await json(request(checkoutPath, { cookie: owner, body: checkoutForm({ expectedRebillAmountMinor: 998 }, monthly) }), 409);
@@ -445,13 +492,13 @@ test("monthly checkout grants one paid period at a time and waits for Verotel to
   assert.deepEqual(await subscription(), { id, status: "active", planId: monthly.id, currency: "USD", rebillAmountMinor: 999,
     paidThrough: endOfFirstPeriod, renews: true });
   assert.equal((await subscription(other)).status, "expired");
-  assert.equal((await usage()).subscription.remaining, 2_000_000_000);
+  assert.equal((await usage()).subscription.remaining, monthly.credits);
   assert.equal((await usage(other)).subscription.remaining, 0);
 
   // An extend callback can represent a retry, with no successful charge.
   await accept({ ...merchant, event: "extend", nextChargeOn: "2027-02-05" });
   assert.equal((await subscription()).paidThrough, endOfFirstPeriod);
-  assert.equal((await usage()).subscription.remaining, 2_000_000_000);
+  assert.equal((await usage()).subscription.remaining, monthly.credits);
   t.mock.timers.setTime(endOfFirstPeriod + day);
   assert.equal((await subscription()).status, "past-due");
   assert.equal((await usage()).subscription.remaining, 0);
@@ -465,7 +512,7 @@ test("monthly checkout grants one paid period at a time and waits for Verotel to
   await accept(rebill);
   await accept(rebill);
   assert.equal((await subscription()).paidThrough, endOfRenewedPeriod);
-  assert.equal((await usage()).subscription.remaining, 2_000_000_000);
+  assert.equal((await usage()).subscription.remaining, monthly.credits);
   assert.equal((await usage()).credits.purchased, 0);
 
   await json(request(cancelPath, { cookie: other, body: { id, confirm: true } }), 404);
@@ -487,7 +534,7 @@ test("monthly checkout grants one paid period at a time and waits for Verotel to
   await accept(cancellation);
   assert.deepEqual(await subscription(), { id, status: "cancelled", planId: monthly.id, currency: "USD", rebillAmountMinor: 999,
     paidThrough: endOfRenewedPeriod, renews: false });
-  assert.equal((await usage()).subscription.remaining, 2_000_000_000);
+  assert.equal((await usage()).subscription.remaining, monthly.credits);
 
   const refund = { ...merchant, event: "credit", transactionID: "32104", parentID: rebill.transactionID,
     priceAmount: "9.99", priceCurrency: "USD", subscriptionPhase: "terminated" };
@@ -636,7 +683,7 @@ test("Stripe invoice grants the verified paid period and binds hosted cancellati
     lines: {has_more: false, data: [{type: "subscription", proration: false, amount: 999, currency: "usd", period: {start, end}}]}});
   assert.equal((await notice(invoice)).status, 204);
   const usage = await json(use(LAUNCH_USAGE_PATH, {cookie: owner}));
-  assert.equal(usage.subscription.granted, 2_000_000_000);
+  assert.equal(usage.subscription.granted, monthly.credits);
   const cancelPath = BILLING_API + "/cancel-subscription";
   await json(use(cancelPath, {cookie: other, body: {id: order, confirm: true}}), 404);
   const cancel = await json(use(cancelPath, {cookie: owner, body: {id: order, confirm: true}}));
