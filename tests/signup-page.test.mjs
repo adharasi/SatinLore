@@ -9,13 +9,14 @@ const page = readFileSync(new URL("../app/static/signup.html", import.meta.url),
 const address = "reader@example.invalid", passphrase = "river lantern paper clock";
 const order = "12345678-1234-1234-1234-123456789012";
 
-function fixture({base = "/beta", billing = true, search = "", pathname = "/signup", signedIn = false} = {}) {
+function fixture({base = "/beta", billing = true, search = "", pathname = "/signup", signedIn = false, failures = {}} = {}) {
   const nodes = new Map(), calls = [], destinations = [], writes = [], timers = new Map();
   let active, timerId = 0, session = signedIn;
   for (const [, id] of page.matchAll(/\bid="([^"]+)"/gu)) {
     const listeners = new Map();
     nodes.set(id, {value: "", checked: false, textContent: id, hidden: false, disabled: false,
       focus: () => { active = id; }, toggleAttribute() {},
+      select() { this.selectionStart = 0; this.selectionEnd = this.value.length; },
       addEventListener: (type, listener) => listeners.set(type, listener),
       dispatch: type => listeners.get(type)({preventDefault() {}})});
   }
@@ -33,12 +34,13 @@ function fixture({base = "/beta", billing = true, search = "", pathname = "/sign
     setTimer: callback => { timers.set(++timerId, callback); return timerId; }, clearTimer: id => timers.delete(id),
     request: async (action, body) => {
       calls.push({action, body});
+      if (failures[action]) throw failures[action];
       if (action === "forgot") return {challenge: "reset-initial", resendAfter: 60};
       if (action === "reset") return {reset: true};
       if (action === "register") return {challenge: "initial", resendAfter: 60};
       if (action === "resend") return {challenge: "replacement", resendAfter: 60};
       if (action === "verify") {
-        if (body.code === "000000") throw Object.assign(Error("The code didn’t match."), {retryAfter: 0});
+        if (body.code === "000000") throw Object.assign(Error("The code didn’t match."), {status: 401, retryAfter: 0});
         return {verified: true};
       }
       assert.equal(action, "login");
@@ -104,6 +106,12 @@ test("beta registration keeps the reader out of view and verifies the address be
   node("code").value = "000000";
   await node("code-form").dispatch("submit");
   assert.match(node("account-status").textContent, /didn’t match/);
+  assert.equal(active(), "public-code");
+  assert.equal(node("code").ariaInvalid, "true");
+  assert.deepEqual([node("code").selectionStart, node("code").selectionEnd], [0, 6]);
+  await node("code").dispatch("input");
+  assert.equal(node("code").ariaInvalid, "false");
+  assert.equal(node("account-status").textContent, "");
   node("code").value = "123456";
   await node("code-form").dispatch("submit");
   assert.deepEqual(calls.at(-1), {action: "verify", body: {challenge: "replacement", code: "123456"}});
@@ -146,7 +154,9 @@ test("direct login offers account recovery and preserves an allowlisted return t
   await node("forgot-form").dispatch("submit");
   assert.deepEqual(calls.at(-1), {action: "forgot", body: {email: address}});
   timers.values().next().value();
+  node("reset-password").value = passphrase;
   await node("resend-reset").dispatch("click");
+  assert.equal(node("reset-password").value, passphrase, "Renewing a code for the same email preserves the typed password.");
   assert.deepEqual(calls.at(-1), {action: "resend", body: {challenge: "reset-initial", email: address}});
   node("reset-code").value = "123456"; node("reset-password").value = passphrase;
   await node("reset-form").dispatch("submit");
@@ -156,4 +166,37 @@ test("direct login offers account recovery and preserves an allowlisted return t
   node("password").value = passphrase;
   await node("login-form").dispatch("submit");
   assert.deepEqual(destinations, ["/beta/support"]);
+});
+
+for (const registering of [true, false]) test(`a stale ${registering ? "verification" : "reset"} code returns to the editable email and honors rate limits`, async () => {
+  const failures = {};
+  const {node, timers, active} = fixture({failures, pathname: registering ? "/signup" : "/login"});
+  if (registering) {
+    node("register-email").value = address;
+    node("register-password").value = node("confirm-password").value = passphrase;
+    node("adult").checked = node("terms").checked = true;
+    await node("register-form").dispatch("submit");
+  } else {
+    node("email").value = address;
+    await node("show-forgot").dispatch("click");
+    await node("forgot-form").dispatch("submit");
+    node("reset-password").value = passphrase;
+  }
+  const resend = node(registering ? "resend-code" : "resend-reset");
+  timers.values().next().value();
+  failures.resend = Object.assign(Error("Wait before asking again."), {status: 429, retryAfter: 90});
+  await resend.dispatch("click");
+  assert.equal(resend.disabled, true);
+  assert.equal(node(registering ? "code-form" : "reset-form").hidden, false);
+  timers.values().next().value();
+  failures.resend = Object.assign(Error("This code expired."), {status: 401, retryAfter: 0});
+  await resend.dispatch("click");
+  const emailField = registering ? "register-email" : "forgot-email";
+  assert.equal(node(registering ? "register-form" : "forgot-form").hidden, false);
+  assert.equal(active(), "public-" + emailField);
+  assert.equal(node(emailField).value, address);
+  assert.match(node("account-status").textContent, /fresh/);
+  assert.equal(node("reset-password").value, "");
+  assert.equal(node("adult").checked, false);
+  assert.equal(node("terms").checked, false);
 });

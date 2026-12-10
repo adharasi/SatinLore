@@ -28,7 +28,7 @@
       <p id="public-account-intro" class="signup-intro">Verify your email to get 100 free credits with your new account.</p>
       <form id="public-register-form" method="post">
         <label for="public-register-email">Email address</label>
-        <input id="public-register-email" name="email" placeholder="you@example.com" autocapitalize="none" spellcheck="false" type="email" autocomplete="username" maxlength="254" required>
+        <input id="public-register-email" name="email" placeholder="you@example.com" autocapitalize="none" spellcheck="false" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
         <label for="public-register-password">Password</label>
         <div class="signup-password"><input id="public-register-password" name="password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="public-password-help" required>
           <button id="signup-show-password" class="signup-show" aria-controls="public-register-password" aria-pressed="false" aria-label="Show password" type="button" hidden>Show</button></div>
@@ -49,15 +49,15 @@
       </form>
       <form id="public-code-form" method="post" hidden>
         <label for="public-code">Six-digit code</label>
-        <input id="public-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <input id="public-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="32" aria-describedby="public-account-status" title="Enter the six digits from your email." required>
         <button id="public-verify-code" type="submit" class="primary signup-primary">Verify email</button>
         <div class="signup-actions"><button id="public-change-email" class="quiet-button" type="button">Change email</button><button id="public-resend-code" class="quiet-button" type="button">Send a new code</button></div>
       </form>
       <form id="public-login-form" method="post" hidden>
         <label for="public-email">Email address</label>
-        <input id="public-email" name="email" type="email" autocomplete="username" maxlength="254" required>
+        <input id="public-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
         <label for="public-password">Password</label>
-        <input id="public-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+        <input id="public-password" name="password" type="password" autocomplete="current-password" maxlength="256" aria-describedby="public-account-status" required>
         <button id="login-paste" class="quiet-button" type="button" aria-controls="public-password" hidden>Paste password</button>
         <p id="login-password-status" class="signup-status" role="status"></p>
         <label class="signup-check"><input id="public-remember" type="checkbox"> Keep me signed in for 30 days</label>
@@ -66,15 +66,15 @@
       </form>
       <form id="public-forgot-form" method="post" hidden>
         <label for="public-forgot-email">Email address</label>
-        <input id="public-forgot-email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
+        <input id="public-forgot-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
         <button id="public-forgot" type="submit" class="primary signup-primary">Send reset code</button>
         <button id="public-forgot-back" class="quiet-button" type="button">Back to sign in</button>
       </form>
       <form id="public-reset-form" method="post" hidden>
         <label for="public-reset-code">Six-digit code</label>
-        <input id="public-reset-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <input id="public-reset-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="32" aria-describedby="public-account-status" title="Enter the six digits from your email." required>
         <label for="public-reset-password">New password</label>
-        <input id="public-reset-password" type="password" autocomplete="new-password" aria-describedby="reset-password-help" maxlength="256" required>
+        <input id="public-reset-password" name="password" type="password" autocomplete="new-password" aria-describedby="reset-password-help" maxlength="256" required>
         <p id="reset-password-help" class="note">Use 15 to 128 characters.</p>
         <button id="public-reset" type="submit" class="primary signup-primary">Save new password</button>
         <div class="signup-actions"><button id="public-reset-back" class="quiet-button" type="button">Change email</button><button id="public-resend-reset" class="quiet-button" type="button">Send a new code</button></div>

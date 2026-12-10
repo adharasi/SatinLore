@@ -18,7 +18,7 @@ test("auth requests are same-origin and carry only the form fields", async () =>
     assert.equal(options.redirect, "error");
     assert.deepEqual(JSON.parse(options.body), data);
     return Response.json({error: "Wait before trying again."}, {status: 429, headers: {"Retry-After": "60"}});
-  }), {message: "Wait before trying again.", retryAfter: 60});
+  }), {message: "Wait before trying again.", status: 429, retryAfter: 60});
 });
 
 for (const basePath of ["", "/beta"]) test(`account menu reads the verified balance under ${basePath || "the public root"}`, async t => {
