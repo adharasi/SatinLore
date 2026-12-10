@@ -140,6 +140,12 @@ async function checkPasswordFields() {
     await expect(field).toHaveValue(marker);
     await page.getByRole("button", {name: "Show password", exact: true}).press("Enter");
     await expect(field).toHaveAttribute("type", "text");
+    await expect(field).toHaveAttribute("spellcheck", "false");
+    await expect(field).toHaveAttribute("autocorrect", "off");
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true})));
+    await expect(field).toHaveAttribute("type", "password");
+    await expect(field).toHaveValue(marker);
+    await page.getByRole("button", {name: "Show password", exact: true}).press("Enter");
     await page.getByRole("button", {name: "Hide password", exact: true}).press("Enter");
     await expect(field).toHaveAttribute("type", "password");
     if (registering) {
@@ -655,6 +661,13 @@ try {
 
   const mobile = await browserPage(320);
   await mobile.page.goto(origin + "/support");
+  await expect(mobile.page.locator("#feedback-access a")).toHaveText("Sign in");
+  await expect(mobile.page.locator("#feedback-access button")).toHaveCount(0);
+  const aligned = await mobile.page.locator(".feedback-header").evaluate(header => {
+    const [logo, nav] = header.children;
+    return logo.getBoundingClientRect().bottom > nav.getBoundingClientRect().top && header.scrollWidth <= header.clientWidth;
+  });
+  assert.ok(aligned, "A guest can reach Help beside the wordmark at 320px.");
   await mobile.page.getByRole("link", {name: /sign in/i}).click();
   await mobile.page.waitForURL(origin + "/login?next=feedback");
   await registerAndSignIn(mobile.page);

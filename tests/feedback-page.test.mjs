@@ -10,7 +10,8 @@ import { createStoryId } from "../app/static/reader/identity.mjs";
 // are functional checks; browser layout and hardware are not exercised here.
 function feedbackPage(t, {unavailable = false, basePath = "", publicPage = true, marker = "reader-a"} = {}) {
   const nodes = new Map(), writes = [];
-  let access = async () => Response.json({ authenticated: true, expiresAt: Date.now() + 3600000 });
+  let access = async () => Response.json(publicPage && !marker ? {authenticated: false, expiresAt: null} :
+    {authenticated: true, expiresAt: Date.now() + 3600000});
   let write = async () => Response.json({ ok: true, id: crypto.randomUUID(), duplicate: false, createdAt: Date.now(), expiresAt: Date.now() + 2592000000 }, { status: 201 });
   class Element {
     constructor(tag = "div") { this.tagName = tag.toUpperCase(); this.disabled = false; this.checked = false; this.hidden = false; this.value = ""; this.textContent = ""; this.dataset = {}; this.children = []; this.listeners = new Map(); this.attributes = new Map(); this.resetCount = 0; }
@@ -51,7 +52,7 @@ function feedbackPage(t, {unavailable = false, basePath = "", publicPage = true,
   const context = vm.createContext({ document, window, Blob, URL: {createObjectURL: blob => downloads.push(blob)}, appPath: path => appPath(path, document), appFetch: scopedFetch, HostedAccessGuard: Guard, createStoryId, TextEncoder, AbortController, setTimeout: () => 1, clearTimeout() {}, console });
   vm.runInContext(source + "\nglobalThis.pageFixture = initializeFeedbackPage();", context);
   t.after(() => context.pageFixture.guard.destroy());
-  return { document, nodes, writes, reloads, downloads, download: callback => { download = callback; }, fire: (name, event = {}) => windowEvents.get(name)?.(event), access: callback => { access = callback; }, write: callback => { write = callback; }, async settle() { await nextTurn(0); await nextTurn(0); } };
+  return { document, nodes, writes, reloads, downloads, poll: () => context.pageFixture.guard.check(), download: callback => { download = callback; }, fire: (name, event = {}) => windowEvents.get(name)?.(event), access: callback => { access = callback; }, write: callback => { write = callback; }, async settle() { await nextTurn(0); await nextTurn(0); } };
 }
 
 test("the real feedback form locks its draft while saving and resets only after a valid acknowledgement", async t => {
@@ -78,21 +79,59 @@ test("beta feedback saves locally scoped records and returns signed-out readers 
   await page.settle();
   assert.equal(page.nodes.get("feedback-access").children.find(node => node.tagName === "A").href, "/beta/login?next=feedback");
 });
-test("guest support offers sign-in and hides private feedback until access returns", async t => {
-  const page = feedbackPage(t);
+test("guest support keeps a single focused sign-in link across repeated session checks", async t => {
+  for (const basePath of ["", "/beta"]) {
+    const page = feedbackPage(t, {basePath, marker: null});
+    await page.settle();
+    const access = page.nodes.get("feedback-access");
+    assert.equal(page.nodes.get("feedback-members").hidden, true);
+    assert.equal(page.nodes.get("feedback-reader-link").hidden, true);
+    const login = access.children.find(node => node.tagName === "A");
+    assert.equal(login.href, basePath + "/login?next=feedback");
+    assert.equal(login.textContent, "Sign in");
+    assert.equal(access.children.some(node => node.tagName === "BUTTON"), false);
+    login.focus();
+    await page.poll();
+    assert.equal(access.children.find(node => node.tagName === "A"), login);
+    assert.equal(page.document.activeElement, login);
+    assert.equal(page.writes.length, 0);
+  }
+});
+
+test("a failed check offers a retry and restores the signed-in form on recovery", async t => {
+  for (const publicPage of [true, false]) {
+    const page = feedbackPage(t, {publicPage});
+    await page.settle();
+    const access = page.nodes.get("feedback-access");
+    page.access(async () => new Response(null, {status: 503}));
+    await page.poll();
+    assert.equal(page.nodes.get("feedback-members").hidden, true);
+    const retry = access.children.find(node => node.tagName === "BUTTON");
+    assert.equal(retry.textContent, "Try again");
+    page.access(async () => Response.json({authenticated: true, expiresAt: Date.now() + 3600000}));
+    await retry.click();
+    await page.settle();
+    assert.equal(access.hidden, true);
+    assert.equal(page.nodes.get("feedback-members").hidden, false);
+    assert.equal(page.nodes.get("feedback-send").disabled, false);
+    assert.equal(page.writes.length, 0);
+  }
+});
+
+test("a failed guest check returns to sign-in after retry", async t => {
+  const page = feedbackPage(t, {marker: null});
   await page.settle();
+  const access = page.nodes.get("feedback-access");
+  page.access(async () => { throw Error("offline"); });
+  await page.poll();
+  const retry = access.children.find(node => node.tagName === "BUTTON");
+  assert.equal(retry.textContent, "Try again");
   page.access(async () => Response.json({authenticated: false, expiresAt: null}));
-  await page.nodes.get("feedback-refresh").click();
+  await retry.click();
   await page.settle();
+  assert.equal(access.children.find(node => node.tagName === "A").href, "/login?next=feedback");
+  assert.equal(access.children.some(node => node.tagName === "BUTTON"), false);
   assert.equal(page.nodes.get("feedback-members").hidden, true);
-  assert.equal(page.nodes.get("feedback-reader-link").hidden, true);
-  assert.equal(page.nodes.get("feedback-access").children.find(node => node.tagName === "A").href, "/login?next=feedback");
-  page.access(async () => Response.json({authenticated: true, expiresAt: Date.now() + 3600000}));
-  await page.nodes.get("feedback-access").children.find(node => node.tagName === "BUTTON").click();
-  await page.settle();
-  assert.equal(page.nodes.get("feedback-members").hidden, false);
-  assert.equal(page.nodes.get("feedback-reader-link").hidden, false);
-  assert.equal(page.writes.length, 0);
 });
 test("a failed real form request preserves the draft and never renders saved feedback", async t => {
   const page = feedbackPage(t); await page.settle();
@@ -218,6 +257,9 @@ test("a newly signed-in guest needs a fresh support document while private previ
   const preview = feedbackPage(t, {publicPage: false});
   await guest.settle();
   await preview.settle();
+  guest.access(async () => Response.json({authenticated: true, expiresAt: Date.now() + 3600000}));
+  await guest.poll();
+  assert.equal(guest.nodes.get("feedback-access").children.find(node => node.tagName === "BUTTON").textContent, "Reload support");
   assert.equal(guest.nodes.get("feedback-members").hidden, true);
   assert.equal(guest.nodes.get("feedback-send").disabled, true);
   assert.equal(preview.nodes.get("feedback-send").disabled, false);

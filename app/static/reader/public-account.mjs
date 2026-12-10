@@ -292,6 +292,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
     const problem = passwordError(resetPassword.value);
     if (problem) { status.textContent = problem; resetPassword.focus(); return; }
     if (!resetPasswords.matches()) return;
+    resetPasswords.hide();
     return perform(() => request('reset', {challenge, code: resetCode.value, password: resetPassword.value}), value => {
       if (value?.reset !== true) throw new Error();
       showView('login', challengeEmail, 'Password changed. Sign in with your new password.');
