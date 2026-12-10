@@ -206,7 +206,7 @@ function renderSubscription(value) {
   const labels = {
     active: "Active",
     pending: value?.canResumeCheckout ? "Monthly checkout started" : "Waiting for payment confirmation",
-    "past-due": "Payment past due",
+    "past-due": "Renewal not yet confirmed",
     canceled: "Renewal canceled",
     cancelled: paidThrough ? "Renewal canceled" : "Checkout closed",
     expired: "Ended",
@@ -215,12 +215,14 @@ function renderSubscription(value) {
     "requires-review": "Payment needs review",
   };
   state.textContent = value ? labels[value.status] ?? "Subscription status unavailable" : "You have no subscription.";
-  if (renews) {
-    const price = cost(value.currency, value.rebillAmountMinor);
-    details.textContent = paidThrough ? `${price} per month. Paid period ends on ${paidThrough} (UTC).` : `${price} per month.`;
-  } else {
-    details.textContent = paidThrough ? `Paid period ends on ${paidThrough} (UTC).` : "";
-  }
+  // An elapsed period alone cannot tell us why the next payment is unconfirmed.
+  const awaitingRenewal = value?.status === "past-due";
+  const ended = awaitingRenewal || value?.status === "expired" ||
+    (value?.status !== "active" && value?.paidThrough <= Date.now());
+  const price = renews ? `${cost(value.currency, value.rebillAmountMinor)} per month.` : "";
+  const period = paidThrough ? `Your paid period ${ended ? "ended" : "ends"} on ${paidThrough} (UTC).` : "";
+  details.textContent = [price, period].filter(Boolean).join(" ");
+  node("subscription-recovery").hidden = !awaitingRenewal;
   if (!renews || priorId !== value.id) cancelPanel.hidden = true;
   cancel.hidden = !renews || !cancelPanel.hidden;
   node("subscription-section").hidden = false;

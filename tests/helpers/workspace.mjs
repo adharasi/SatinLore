@@ -169,7 +169,7 @@ export function workspace({hosted = false, locks = true, publicAuth = false, lau
     localReaderTools: {createReaderSimulation, createSimulatorView: () => null, PRACTICE_STORIES, createBetaRecorder, mountBetaRecording},
     ReaderAccountClient, mountAccountWorkspace, mountAccountDownload, clampCalibration, simulatorScenePatternLabel,
     AccountLibrary: class extends AccountLibrary { constructor(options) { super({...options, request: libraryRequest ?? (() => Promise.resolve(Response.json({owner:"00000000-0000-4000-8000-000000000001", revision:0, stories:[], preferences:null})))}); } },
-    mountPublicAccount: options => mountPublicAccount({...options, ...(authRequest ? {request: authRequest} : {}), setTimer, clearTimer}),
+    mountPublicAccount: options => mountPublicAccount({...options, ...(authRequest ? {request: authRequest} : {}), setTimer, clearTimer, now}),
     accountContinuation, requestAccount, signupPath,
     DEFAULT_SIMULATOR_MAXIMUM, nocturneCandidates,
     nocturneAvailable: () => nocturneAvailable(sceneRequest),

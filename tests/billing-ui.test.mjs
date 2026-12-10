@@ -184,3 +184,47 @@ test("billing hides private details on suspension and reloads an account switch 
   listeners.get("storage")({key: "satinlore.public-session-change"});
   assert.equal(reloads, 2);
 });
+
+test("an unconfirmed renewal shows recovery help until refreshed and preserves one-time credits", async () => {
+  const now = Date.now(), past = now - 86_400_000, future = now + 86_400_000;
+  const subscription = {id: "fixture", currency: "USD", rebillAmountMinor: 999, renews: true,
+    status: "past-due", paidThrough: past};
+  const {nodes, calls} = await billingPage({preview: true, request(path) {
+    switch (path) {
+      case "/api/access": return Response.json({authenticated: true});
+      case "/api/account/usage": return Response.json({enabled: true, unit: "nano_usd",
+        credits: {remaining: 700_000_000}, month: {used: 0, limit: 1_000_000_000},
+        subscription: subscription.status === "active" ? {remaining: 100_000_000, endsAt: future} : null});
+      case "/api/billing/subscription": return Response.json({subscription});
+      case "/api/billing/plans": return Response.json({plans: []});
+      default: throw Error("Unexpected request");
+    }
+  }});
+  const recovery = nodes.get("subscription-recovery"), details = nodes.get("subscription-details");
+  const refresh = () => nodes.get("refresh-usage").click();
+  assert.equal(nodes.get("subscription-status").textContent, "Renewal not yet confirmed");
+  assert.match(details.textContent, /per month\. Your paid period ended on/);
+  assert.equal(recovery.hidden, false);
+  assert.equal(nodes.get("credit-remaining").textContent, "70");
+  assert.equal(nodes.get("show-cancel-subscription").hidden, false);
+
+  Object.assign(subscription, {status: "active", paidThrough: future});
+  await refresh();
+  assert.equal(recovery.hidden, true);
+  assert.match(details.textContent, /paid period ends on/);
+  assert.equal(nodes.get("credit-remaining").textContent, "80");
+
+  Object.assign(subscription, {status: "canceled", renews: false});
+  await refresh();
+  assert.match(details.textContent, /^Your paid period ends on/);
+  assert.equal(nodes.get("show-cancel-subscription").hidden, true);
+  subscription.paidThrough = past;
+  await refresh();
+  assert.match(details.textContent, /^Your paid period ended on/);
+  assert.equal(recovery.hidden, true);
+  Object.assign(subscription, {status: "expired", paidThrough: null});
+  await refresh();
+  assert.equal(details.textContent, "");
+  assert.equal(recovery.hidden, true);
+  assert.ok(calls.every(({options}) => !options.method || options.method === "GET"));
+});

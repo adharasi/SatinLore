@@ -35,6 +35,19 @@ export function passwordError(value, {existing = false} = {}) {
 
 export const validPassword = value => !passwordError(value);
 
+export function startResendCountdown(button, seconds, ready, {now, setTimer, clearTimer}) {
+  const until = now() + Math.max(1, Math.min(seconds, 3600)) * 1000;
+  let timer;
+  function update() {
+    const remaining = Math.ceil((until - now()) / 1000);
+    button.textContent = remaining > 0 ? 'Resend in ' + remaining + 's' : 'Resend code';
+    if (remaining > 0) timer = setTimer(update, 1000);
+    else ready();
+  }
+  update();
+  return () => clearTimer(timer);
+}
+
 export function mountResetPasswords(document) {
   const node = id => document.getElementById(id);
   const password = node('public-reset-password'), confirmation = node('public-reset-confirm-password');
@@ -53,6 +66,7 @@ export function mountResetPasswords(document) {
   toggle.addEventListener('click', () => reveal(password.type !== 'text'));
   for (const field of [password, confirmation]) field.addEventListener('input', clearError);
   return {
+    hide: () => reveal(false),
     reset({keepValues = false} = {}) {
       reveal(false);
       clearError();
@@ -102,7 +116,7 @@ export async function requestAccount(action, data, request = fetch) {
 }
 
 export function mountPublicAccount({document, openDialog, closeDialog, onVerified, onSignOut, onSignedIn = continuation => continuation?.(),
-  request = requestAccount, setTimer = setTimeout, clearTimer = clearTimeout}) {
+  request = requestAccount, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now}) {
   const node = id => document.getElementById(id);
   const dialog = node('public-account-dialog'), status = node('public-account-status');
   const email = node('public-email'), password = node('public-password'), remember = node('public-remember');
@@ -123,6 +137,15 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
     button.textContent = visible ? 'Hide' : 'Show';
     button.setAttribute('aria-label', button.textContent + ' ' + label);
   }
+  const loginField = [password, node('login-show-password'), 'password'];
+  loginField[1].hidden = false;
+  loginField[1].addEventListener('click', () => setVisible(loginField, password.type !== 'text'));
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    setVisible(loginField, false);
+    resetPasswords.hide();
+    if (changePasswordForm) for (const entry of fields) setVisible(entry, false);
+  });
   function clearMismatch() {
     confirmPassword.ariaInvalid = 'false';
     matchError.hidden = true;
@@ -148,7 +171,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
     'public-reset-back', 'public-sign-out', 'public-show-change-password',
     'public-change-password-back', 'public-change-password', 'public-sign-out-all'].map(node).filter(Boolean);
   let session = false, busy = false, view = 'login', managingPassword = false, challenge = '', challengeEmail = '';
-  let canResend = true, timer = null, next = null, visit = 0;
+  let canResend = true, stopCountdown, next = null, visit = 0;
 
   function render() {
     const copy = {
@@ -175,11 +198,12 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
     if (dialog.open) (session ? accountFocus : views[view][1]).focus();
   }
   function clearChallenge() {
-    clearTimer(timer); timer = null; challenge = ''; challengeEmail = ''; canResend = true;
+    stopCountdown?.(); stopCountdown = undefined; challenge = ''; challengeEmail = ''; canResend = true;
     resetCode.value = ''; resetCode.ariaInvalid = 'false';
   }
   function clearForm() {
     clearChallenge(); view = 'login';
+    setVisible(loginField, false);
     resetPasswordManagement();
     resetPasswords.reset();
     for (const input of [email, password, forgotEmail]) input.value = '';
@@ -196,6 +220,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
   }
   function showView(name, inputEmail = '', message = '') {
     password.value = '';
+    setVisible(loginField, false);
     resetPasswords.reset({keepValues: name === 'reset' && view === 'reset'});
     if (name !== 'reset') {
       clearChallenge();
@@ -206,8 +231,10 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
     render(); focusView();
   }
   function waitToResend(seconds) {
-    clearTimer(timer); canResend = false;
-    timer = setTimer(() => { canResend = true; render(); }, Math.max(1, Math.min(seconds, 3600)) * 1000);
+    stopCountdown?.(); canResend = false;
+    stopCountdown = startResendCountdown(resendButton, seconds, () => {
+      canResend = true; render();
+    }, {now, setTimer, clearTimer});
   }
   async function perform(operation, apply, onError) {
     if (busy) return;
@@ -230,7 +257,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
     challenge = value.challenge; challengeEmail = address;
     resetCode.value = ''; resetCode.ariaInvalid = 'false';
     waitToResend(value.resendAfter || 60);
-    showView('reset', '', 'Check your spam folder or request a new code after a minute.');
+    showView('reset', '', 'Can’t find the email? Check your spam folder.');
   }
   function submit(id, handler) {
     node(id)?.addEventListener('submit', event => { event.preventDefault(); return handler(); });
@@ -242,6 +269,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
     if (!address || !password.value) return;
     const problem = passwordError(password.value, {existing: true});
     if (problem) { status.textContent = problem; password.focus(); return; }
+    setVisible(loginField, false);
     return perform(() => request('login', {email: address, password: password.value, remember: remember.checked}), async (value, current) => {
       if (value?.authenticated !== true || !Number.isSafeInteger(value.expiresAt)) throw new Error();
       clearForm();

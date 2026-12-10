@@ -101,6 +101,9 @@ async function browserPage(width, account = {pendingPassword: "", savedPassword:
       return route.fulfill({json: {labels}});
     }
     if (path === "/api/feedback" && authenticated) {
+      if (await request.headerValue("X-SatinLore-Reader-Page") !== (account.owner ?? testOwner)) {
+        return route.fulfill({status: 409, json: {error: "Account changed"}});
+      }
       if (request.method() === "GET") return route.fulfill({json: {feedback}});
       const {category, message, rating} = request.postDataJSON();
       const row = {id: "00000000-0000-4000-8000-000000000001", category, message, rating, createdAt: Date.now(), expiresAt: Date.now() + 86400000};
@@ -112,8 +115,8 @@ async function browserPage(width, account = {pendingPassword: "", savedPassword:
     if (!/^(?:(?:index|signup|feedback|help)\.html|static\/[A-Za-z0-9_.\/-]+)$/.test(file) || file.includes("..")) return route.fulfill({status: 404});
     let body = await readFile(new URL("../dist/private-app/" + file, import.meta.url));
     if (file.endsWith(".html")) body = body.toString("utf8").replace("</head>", '<meta name="satinlore-public-auth" content="true"><meta name="satinlore-reader-mode" content="live"></head>');
-    if (file === "index.html") body = body.replace("<html ", '<html data-reader-locked="checking" ')
-      .replace("</head>", `<meta name="satinlore-reader-page" content="${account.owner ?? testOwner}"></head>`);
+    if (file === "index.html") body = body.replace("<html ", '<html data-reader-locked="checking" ');
+    if (authenticated && ["index.html", "feedback.html"].includes(file)) body = body.replace("</head>", `<meta name="satinlore-reader-page" content="${account.owner ?? testOwner}"></head>`);
     if (beta && file === "signup.html") body = body.replace("<head>", '<head><meta name="satinlore-base-path" content="/beta">');
     return route.fulfill({contentType: mime[file.split(".").at(-1)], body});
   });
@@ -458,6 +461,8 @@ try {
   await page.locator("#public-show-forgot").click();
   await page.locator("#public-forgot-email").fill(email);
   await page.locator("#public-forgot").click();
+  await expect(page.locator("#public-resend-reset")).toHaveText(/^Resend in [0-9]+s$/);
+  await expect(page.locator("#public-resend-reset")).toBeDisabled();
   await checkResetConfirmation(page, posts);
   await checkCodeCorrection(page, page.locator("#public-reset-code"), page.locator("#public-reset"));
   await page.locator("#public-reset").click();

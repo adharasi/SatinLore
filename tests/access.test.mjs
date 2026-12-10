@@ -67,7 +67,8 @@ test("account requests stay bound to the reader tab, including on the beta mount
     'meta[name="satinlore-reader-page"]': {content: "fixture"},
     'meta[name="satinlore-base-path"]': {content: "/beta"},
   })[selector]};
-  for (const path of ["/api/account", "/api/account/library", "/api/account/delete", "/api/presets", "/api/presets/delete"]) {
+  for (const path of ["/api/account", "/api/account/library", "/api/account/delete", "/api/presets", "/api/presets/delete",
+  "/api/feedback", "/api/my-data", "/api/my-data/delete"]) {
     await appFetch(path, {method: "POST", headers});
     const {url, options} = calls.pop();
     assert.equal(url, "/beta" + path);
