@@ -33,6 +33,9 @@ export class FeedbackClient {
       const response = await this.fetcher(path, { method: body === undefined ? "GET" : "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal: controller.signal, ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
       if (controller.signal.aborted || generation !== this.generation) throw Error(UNKNOWN);
       if (!response.ok || response.redirected) {
+        // A 409 can also indicate a retry of an edited note. Check the page
+        // identity again before leaving a draft or history on screen.
+        if ([401, 403, 409].includes(response.status)) await this.authorized(generation);
         const errors = { 400: "Check your feedback fields and try again.", 401: SIGN_IN, 403: SIGN_IN, 409: "This retry belongs to a different note. Refresh your saved feedback before sending again.", 413: "Your note is too large. Use no more than 2 KB of text.", 429: "You have sent a few notes recently, or reached the saved feedback limit. Please try again later." };
         throw Error(errors[response.status] || UNKNOWN);
       }
@@ -44,9 +47,17 @@ export class FeedbackClient {
       throw Error(UNKNOWN);
     } finally { clearTimeout(timeout); this.controllers.delete(controller); }
   }
+  async read(path) {
+    const generation = this.generation;
+    await this.authorized(generation);
+    const data = await this.api(path);
+    // The session cookie can change while a response is in flight, even where
+    // storage events are unavailable. Check again before displaying or saving it.
+    await this.authorized(generation);
+    return data;
+  }
   async list() {
-    await this.authorized(this.generation);
-    return records(await this.api("/api/feedback"));
+    return records(await this.read("/api/feedback"));
   }
   async submit(value) {
     if (this.busy) throw Error("Please wait for the current action to finish.");
@@ -62,8 +73,7 @@ export class FeedbackClient {
     } finally { this.busy = false; }
   }
   async export() {
-    await this.authorized(this.generation);
-    const data = await this.api("/api/my-data");
+    const data = await this.read("/api/my-data");
     if (data?.scope !== "SatinLore app feedback" || !Number.isSafeInteger(data.exportedAt)) throw Error(UNKNOWN);
     records(data); return data;
   }
@@ -83,7 +93,7 @@ export class FeedbackClient {
 export function initializeFeedbackPage() {
   const $ = id => document.getElementById(id);
   if (!$("feedback-form")) return;
-  let allowed = false, serviceReady = false, busy = false, listEpoch = 0, deletedOpener = null;
+  let allowed = false, serviceReady = false, busy = false, listEpoch = 0;
   const status = (id, message, error = false) => { $(id).textContent = message; $(id).dataset.error = String(error); };
   const update = () => {
     for (const id of ["feedback-category", "feedback-rating", "feedback-message"]) $(id).disabled = busy;
@@ -102,7 +112,28 @@ export function initializeFeedbackPage() {
     $("feedback-delete-confirm").checked = false;
     if ($("feedback-delete-dialog").open) $("feedback-delete-dialog").close();
   }
+  function clearDraft() {
+    client.pending = null;
+    $("feedback-form").reset();
+    status("feedback-send-status", "");
+    status("feedback-data-status", "");
+  }
+  const readerPage = document.querySelector('meta[name="satinlore-reader-page"]')?.content;
+  const publicPage = Boolean(document.querySelector('meta[name="satinlore-public-auth"]'));
+  let changed = false;
   const guard = new HostedAccessGuard({
+    request: async options => {
+      if (readerPage) options.headers["X-SatinLore-Reader-Page"] = readerPage;
+      const response = await appFetch("/api/access", options);
+      if (!publicPage || options.signal.aborted) return response;
+      const signedIn = response.ok && (await response.clone().json()).authenticated === true;
+      if (options.signal.aborted) return response;
+      // Guest documents have no marker. A newly signed-in reader needs a fresh page.
+      changed = response.status === 409 || (signedIn && !readerPage);
+      if (changed || response.status === 401 || (response.ok && !signedIn)) clearDraft();
+      if (changed) throw Error(SIGN_IN);
+      return response;
+    },
     onChange: state => {
       allowed = state.allowed;
       $("feedback-members").hidden = !allowed;
@@ -115,8 +146,16 @@ export function initializeFeedbackPage() {
       allowed = false;
       clearHistory();
       status("feedback-history-status", "Check your sign-in to view saved feedback.");
-      $("feedback-access").hidden = false; $("feedback-access").replaceChildren(document.createTextNode("Sign in to send feedback or manage your notes. "));
-      const retry = document.createElement("button"); retry.type = "button"; retry.textContent = "Check sign-in again";
+      $("feedback-access").hidden = false;
+      const retry = document.createElement("button"); retry.type = "button";
+      if (changed) {
+        retry.textContent = "Reload support";
+        retry.addEventListener("click", () => window.location.reload());
+        $("feedback-access").replaceChildren(document.createTextNode("Your sign-in changed. Reload to view your feedback. "), retry);
+        update(); return;
+      }
+      $("feedback-access").replaceChildren(document.createTextNode("Sign in to send feedback or manage your notes. "));
+      retry.textContent = "Check sign-in again";
       retry.addEventListener("click", () => void reload());
       const login = document.createElement("a"); login.href = appPath("/login?next=feedback"); login.textContent = "Sign in";
       $("feedback-access").append(login, retry); update();
@@ -157,34 +196,56 @@ export function initializeFeedbackPage() {
       await client.submit({ category: $("feedback-category").value, rating: rating ? Number(rating) : null, message: $("feedback-message").value });
       $("feedback-form").reset(); status("feedback-send-status", "Your feedback is saved. Thank you. You can check its review status below.");
       await reload();
-    } catch (error) { status("feedback-send-status", error.message + " Your draft is still here. Retry the same note to check it safely.", true); }
+    } catch (error) { if (allowed) status("feedback-send-status", error.message + " Your draft is still here. Retry the same note to check it safely.", true); }
     finally { busy = false; update(); }
   });
   $("feedback-refresh").addEventListener("click", () => void reload());
   $("feedback-download").addEventListener("click", async () => {
-    if (busy) return; busy = true; update(); status("feedback-data-status", "Preparing your feedback download…");
+    if (busy || !allowed || !serviceReady) return;
+    const generation = client.generation;
+    busy = true; update(); status("feedback-data-status", "Preparing your feedback download…");
     try {
-      const data = await client.export(), blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const data = await client.export();
+      if (document.hidden || generation !== client.generation || !guard.isAuthorized()) throw Error(SIGN_IN);
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob), link = document.createElement("a");
       link.href = url; link.download = "satinlore-feedback.json"; document.body.append(link); link.click(); link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       status("feedback-data-status", "Your feedback download has started.");
-    } catch (error) { status("feedback-data-status", error.message, true); }
+    } catch (error) { if (allowed) status("feedback-data-status", error.message, true); }
     finally { busy = false; update(); }
   });
-  $("feedback-delete-open").addEventListener("click", () => { deletedOpener = document.activeElement; $("feedback-delete-confirm").checked = false; update(); $("feedback-delete-dialog").showModal(); });
-  const closeDelete = () => { client.cancel(); $("feedback-delete-confirm").checked = false; $("feedback-delete-dialog").close(); deletedOpener?.focus(); };
-  $("feedback-delete-dialog").addEventListener("cancel", () => { $("feedback-delete-confirm").checked = false; client.cancel(); update(); });
-  $("feedback-delete-cancel").addEventListener("click", closeDelete);
-  $("feedback-delete-confirm").addEventListener("change", update);
+  const deleteOpener = $("feedback-delete-open");
+  const deleteDialog = $("feedback-delete-dialog");
+  const deleteConfirm = $("feedback-delete-confirm");
+  deleteOpener.addEventListener("click", () => { deleteConfirm.checked = false; update(); deleteDialog.showModal(); });
+  function closeDelete() {
+    deleteConfirm.checked = false;
+    if (deleteDialog.open) deleteDialog.close();
+    update();
+    if (!deleteOpener.disabled) deleteOpener.focus();
+  }
+  const cancelDelete = () => { client.cancel(); closeDelete(); };
+  deleteDialog.addEventListener("cancel", cancelDelete);
+  $("feedback-delete-cancel").addEventListener("click", cancelDelete);
+  deleteConfirm.addEventListener("change", update);
   $("feedback-delete").addEventListener("click", async () => {
-    if (busy || !$("feedback-delete-confirm").checked) return;
+    if (busy || !deleteConfirm.checked) return;
     busy = true; update(); status("feedback-data-status", "Deleting your saved feedback…");
+    let failed = false;
     try {
-      await client.erase({ confirm: $("feedback-delete-confirm").checked });
-      ++listEpoch; showNotes([]); closeDelete(); status("feedback-data-status", "Your feedback has been deleted from this app's active records.");
-    } catch (error) { status("feedback-data-status", error.message + " Deletion has not been confirmed.", true); }
-    finally { busy = false; update(); }
+      await client.erase({ confirm: deleteConfirm.checked });
+      ++listEpoch; showNotes([]);
+    } catch {
+      failed = true;
+    } finally {
+      busy = false;
+      closeDelete();
+      // The live region is outside the modal and is inert until it closes.
+      if (allowed) status("feedback-data-status", failed
+        ? "Deletion has not been confirmed. Refresh your feedback to see whether it was deleted."
+        : "Your feedback has been deleted from this app's active records.", failed);
+    }
   });
   function suspend() {
     guard.suspend();
@@ -194,7 +255,7 @@ export function initializeFeedbackPage() {
   window.addEventListener("storage", event => {
     if (event.key !== sessionKey) return;
     suspend();
-    $("feedback-form").reset();
+    clearDraft();
     window.location.reload();
   });
   document.addEventListener("visibilitychange", () => {

@@ -100,10 +100,11 @@ button,input,textarea,select{border-radius:6px}
 #public-account-session:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr);position:static;margin:0;padding:12px 0 0}
 #public-account-session :is(a,button){display:flex;align-items:center;gap:6px;justify-content:flex-start;width:100%;min-height:44px;text-decoration:none;border:1px solid var(--separator);border-radius:8px;font-size:.875rem;padding:10px 14px}
 #public-account-session :is(a,button):hover{background:var(--selection)}
-#public-change-password-form:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:4px}
+.reader-password,#public-change-password-form:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:4px}
 #public-change-password-form :is(label,p,.dialog-actions){grid-column:1/-1}
-#public-change-password-form>input{min-width:0;margin:0 0 .5rem;font-size:1rem}
-#public-change-password-form>button{align-self:start;color:var(--action);min-width:4rem;min-height:44px}
+.reader-password>input,#public-change-password-form>input{min-width:0;margin:0 0 .5rem;font-size:1rem}
+.reader-password>button,#public-change-password-form>button{align-self:start;color:var(--action);min-width:4rem;min-height:44px}
+.reader-password>button{margin-top:.4rem}
 #public-change-password-form .dialog-actions{position:static}
 #public-change-match-error{color:var(--stop)}
 @media(max-width:375px),(max-height:660px){

@@ -319,10 +319,14 @@
     <p id="public-account-intro" class="note">Sign in to open your saved stories.</p>
     <form id="public-login-form">
       <label for="public-email">Email address</label><input id="public-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
-      <label for="public-password">Password</label><input id="public-password" name="password" type="password" autocomplete="current-password" aria-describedby="public-account-status" required>
+      <label for="public-password">Password</label>
+      <div class="reader-password">
+        <input id="public-password" name="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" aria-describedby="public-account-status" required>
+        <button id="login-show-password" class="quiet-control" type="button" aria-controls="public-password" aria-label="Show password" hidden>Show</button>
+      </div>
       <label class="public-account-check"><input id="public-remember" type="checkbox"> Keep me signed in for 30 days</label>
       <div class="dialog-actions"><button id="public-login" type="submit" class="primary">Sign in</button></div>
-      <div class="public-account-links"><a id="public-show-register" href="/signup" target="_blank" rel="noopener" class="quiet-control">Create an account</a><button id="public-show-forgot" type="button" class="quiet-control">Forgot your password?</button></div>
+      <div class="public-account-links"><a id="public-show-register" href="/signup" target="_blank" rel="noopener" class="quiet-control">Create an account</a><button id="public-show-forgot" type="button" class="quiet-control">Forgot password?</button></div>
     </form>
     <form id="public-forgot-form" hidden>
       <label for="public-forgot-email">Email address</label><input id="public-forgot-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
@@ -338,7 +342,7 @@
       <p id="public-reset-match-error" class="note" role="status" data-error hidden></p>
       <button id="public-reset-show-password" class="quiet-control" type="button" aria-controls="public-reset-password public-reset-confirm-password" aria-pressed="false" hidden>Show new passwords</button>
       <div class="dialog-actions"><button id="public-reset" type="submit" class="primary">Reset password</button></div>
-      <div class="public-account-links"><button id="public-reset-back" type="button" class="quiet-control">Change email</button><button id="public-resend-reset" type="button" class="quiet-control">Send a new code</button></div>
+      <div class="public-account-links"><button id="public-reset-back" type="button" class="quiet-control">Change email</button><button id="public-resend-reset" type="button" class="quiet-control">Resend code</button></div>
     </form>
     <div id="public-account-session" class="dialog-actions" hidden>
       <p id="public-credit-balance" class="note" role="status" hidden></p>
