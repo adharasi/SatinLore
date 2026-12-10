@@ -242,6 +242,11 @@ test("deployment invokes authentication ahead of all assets and packages only th
     assert.match(page, /<meta name="satinlore-build" content="(?:[a-f0-9]{40}|local)">/);
   }
   assert.doesNotMatch(hosted, /<script[^>]+(?:lovense-api|device-bridge)/i);
+  for (const name of ["help", "feedback", "billing"]) {
+    const page = await readFile(resolve(output, name + ".html"), "utf8");
+    assert.ok(page.includes('<a href="https://satinlore.com/" aria-label="SatinLore home">SatinLore</a>'));
+    assert.doesNotMatch(page, /Back to the reader|Return to the reader/i);
+  }
   const help = await readFile(resolve(output, "help.html"), "utf8");
   assert.match(help, /<a href="https:\/\/developers\.openai\.com\/api\/docs\/guides\/your-data" target="_blank" rel="noopener">OpenAI’s data controls<\/a>/);
   assert.doesNotMatch(help, /<(?:script|img|link)[^>]+(?:src|href)=["']https?:\/\//i);

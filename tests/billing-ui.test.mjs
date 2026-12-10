@@ -11,6 +11,7 @@ async function billingPage({preview = false, search = "", request = () => Respon
   const calls = [];
   const destinations = [];
   const document = {
+    addEventListener() {},
     querySelector: selector => preview && selector === 'meta[name="satinlore-base-path"]' ? {content: "/beta"} : null,
     getElementById(id) {
       if (!nodes.has(id)) nodes.set(id, {querySelector: () => null, addEventListener(name, callback) { this[name] = callback; }});
@@ -141,4 +142,45 @@ test("resume errors preserve the page and the action disappears after payment is
   assert.equal(nodes.get("subscription-message").textContent, "");
   await button.click();
   assert.equal(attempts, 1);
+});
+
+test("billing hides private details on suspension and reloads an account switch before showing them", async () => {
+  const billing = (await readFile(new URL("../app/static/billing.mjs", import.meta.url), "utf8")).replace(/^import .+;$/gm, "");
+  const listeners = new Map(), nodes = new Map();
+  let switched = false, reloads = 0;
+  const listen = (type, fn) => listeners.set(type, fn);
+  const document = {
+    hidden: false, addEventListener: listen,
+    querySelector: name => name === 'meta[name="satinlore-reader-page"]' ? {content: "synthetic-page"} : null,
+    getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, {addEventListener() {}, querySelector() { return null; }});
+      return nodes.get(id);
+    },
+  };
+  const context = {
+    URL, URLSearchParams, AbortSignal, document,
+    window: {location: {href: "https://app.satinlore.com/billing", reload: () => ++reloads}, addEventListener: listen},
+    appPath: path => path, appBasePath: () => "",
+    appFetch: async (path, options) => {
+      if (path !== "/api/access") return Response.json({enabled: false, plans: [], subscription: null});
+      assert.equal(options.headers["X-SatinLore-Reader-Page"], "synthetic-page");
+      return switched ? Response.json({error: "Different reader"}, {status: 409}) : Response.json({authenticated: true});
+    },
+  };
+  await runInNewContext(`(async () => {${billing}})()`, context);
+  const details = nodes.get("billing-private");
+  assert.equal(details.hidden, false);
+  document.hidden = true;
+  listeners.get("visibilitychange")();
+  assert.equal(details.hidden, true);
+  switched = true;
+  document.hidden = false;
+  listeners.get("visibilitychange")();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(details.hidden, true);
+  assert.equal(reloads, 1);
+  listeners.get("storage")({key: "preview.satinlore.public-session-change"});
+  assert.equal(reloads, 1);
+  listeners.get("storage")({key: "satinlore.public-session-change"});
+  assert.equal(reloads, 2);
 });
