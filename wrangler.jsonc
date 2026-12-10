@@ -44,6 +44,7 @@
   ],
   "vars": {
     "LAUNCH_BILLING_ENABLED": "false",
+    "LAUNCH_BILLING_ADMIN_ENABLED": "true",
     "PUBLIC_APP_ORIGIN": "https://app.satinlore.com",
     "LAUNCH_PAYMENT_PROVIDER": "stripe",
     "LAUNCH_AI_COST_METERING_ENABLED": "true",
