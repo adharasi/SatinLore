@@ -214,6 +214,8 @@ try {
   assert.equal(modelCalls, 1);
   await admin.page.getByRole("button", {name: "Refresh records"}).click();
   await expect(admin.page.locator("#orders-list")).toContainText("FIXTURE-PARTNER: $0.00 commission");
+  await expect(admin.page.locator("#payment-totals")).toContainText("Refunds $4.00");
+  await expect(admin.page.locator("#payment-totals")).toContainText("After reversals $0.00");
 
   await monthlyOption.check();
   await expect(page.locator("#promotion")).toBeHidden();

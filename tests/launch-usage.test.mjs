@@ -111,7 +111,7 @@ test("failed credit reconciliation blocks dispatch and late verified overage is 
 });
 
 test("Luna cost uses integer Standard prices for uncached, cached, cache writes and all output tokens", () => {
-  assert.equal(estimateLunaCost("é", 600), (2 + 1_024) * 100 + 600 * 500);
+  assert.equal(estimateLunaCost("é", 600), (2 + 1_024) * 250 + 600 * 500);
   assert.equal(reportedLunaCost({ input_tokens: 12_000, total_tokens: 12_600, output_tokens: 600,
     input_tokens_details: { cached_tokens: 4_000, cache_write_tokens: 7_000,
       cache_write_tokens_details: { ttl_30m_tokens: 3_000, ttl_12h_tokens: 4_000 } },
@@ -421,7 +421,7 @@ test("app calendar rollover and a pause leave personal credits and research traf
   assert.equal(f.providerCalls.length, 1);
 });
 
-test("unfunded or misconfigured email calls stop before shared quota and flag-off preserves prior behavior", async t => {
+test("unfunded or unmetered email calls stop before the shared quota and provider", async t => {
   const unfunded = sceneFixture(t, { purchased: 0 });
   const lowCap = sceneFixture(t, { monthlyCap: "1" });
   const invalid = sceneFixture(t, { monthlyCap: "0" });
@@ -441,9 +441,46 @@ test("unfunded or misconfigured email calls stop before shared quota and flag-of
   unfunded.env.LAUNCH_AI_COST_METERING_ENABLED = "false";
   unfunded.env.LAUNCH_AI_USAGE_ENABLED = "true";
   assert.deepEqual(await (await unfunded.usage()).json(), { enabled: false, available: false });
-  assert.equal((await unfunded.scene()).status, 200);
-  assert.equal(unfunded.budgetOps[0].id, "scene-analysis:v1");
-  assert.equal(unfunded.providerCalls[0].service_tier, undefined);
+  assert.equal((await unfunded.scene()).status, 503);
+  assert.equal(unfunded.budgetOps.length, 0);
+  assert.equal(unfunded.providerCalls.length, 0);
+});
+
+test("public aggregate reservations respect the approved USD 100 ceiling and any lower explicit cap", async t => {
+  const amount = 100_000_000_000;
+  const f = sceneFixture(t, {purchased: amount + 1, monthlyCap: String(amount + 1)});
+  Object.assign(f.env, {PUBLIC_APP_ORIGIN: ORIGIN, PUBLIC_READER_ENABLED: "true"});
+  const first = createLaunchUsage(f.env, {config, session: f.session});
+  assert.equal((await first.reserve(randomUUID(), 1)).status, 503);
+  for (const [setting, expected] of [[amount + 100, amount], [amount - 100, amount - 100]]) {
+    f.env.LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD = String(setting);
+    const current = createLaunchUsage(f.env, {config, session: f.session});
+    const id = randomUUID();
+    assert.equal((await current.reserve(id, expected)).status, 200);
+    const other = createLaunchUsage(f.env, {config, session: {...f.session, subject: "email-v1:" + "b".repeat(64)}});
+    assert.equal((await other.reserve(randomUUID(), 1)).status, 429);
+    assert.equal((await current.refund(id)).status, 200);
+  }
+});
+
+test("one welcome grant funds metered usage and survives retries without topping itself up", async t => {
+  const f = sceneFixture(t, {purchased: 0});
+  const who = {...f.session, welcomeGranted: true};
+  const balance = async () => (await (await f.usage(who)).json()).credits;
+  assert.equal((await balance()).remaining, 1_000_000_000);
+  assert.equal((await f.scene({who})).status, 503);
+  assert.equal(f.providerCalls.length, 0);
+  f.env.LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD = "5000000";
+  assert.equal((await f.scene({who})).status, 200);
+  const [first, second] = await Promise.all([balance(), balance()]);
+  assert.deepEqual(first, second);
+  assert.equal(first.purchased, 0);
+  assert.equal(first.trial, 1_000_000_000);
+  assert.equal(first.remaining, 1_000_000_000 - first.used);
+  assert.ok(first.used > 0);
+  f.env.LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD = String(first.used);
+  assert.equal((await f.scene({who})).status, 429);
+  assert.equal(f.providerCalls.length, 1);
 });
 
 test("confirmed non-dispatch refunds, while refused or uncertain provider calls are metered", async t => {
@@ -498,8 +535,8 @@ test("Cloudflare SQLite bindings persist a successful metered provider response"
   const mf = new Miniflare({
     modules: [{ type: "ESModule", path: "launch-usage-fixture.mjs", contents: source.outputFiles[0].text }],
     compatibilityDate: "2026-05-22", compatibilityFlags: ["nodejs_compat"], cf: false, port: 0, inspectorPort: 0,
-    bindings: { OPENAI_API_KEY: "sk-synthetic-only", LAUNCH_AI_COST_METERING_ENABLED: "true", LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD: "800000",
-      LAUNCH_AI_ACCOUNT_REQUESTS_PER_DAY: "1", LAUNCH_AI_MONTHLY_CAP_NANO_USD: "800000", LAUNCH_AI_TRIAL_NANO_USD: "10000000" },
+    bindings: { OPENAI_API_KEY: "sk-synthetic-only", LAUNCH_AI_COST_METERING_ENABLED: "true", LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD: "1600000",
+      LAUNCH_AI_ACCOUNT_REQUESTS_PER_DAY: "1", LAUNCH_AI_MONTHLY_CAP_NANO_USD: "1600000", LAUNCH_AI_TRIAL_NANO_USD: "10000000" },
     durableObjects: {
       COMMERCE: { className: "SatinLoreCommerce", useSQLite: true },
       LAUNCH_USAGE: { className: "LaunchUsage", useSQLite: true },

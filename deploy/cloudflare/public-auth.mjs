@@ -1,5 +1,5 @@
 import { scrypt } from "node:crypto";
-import { accountJson, ensureEmailAccount } from "./accounts.mjs";
+import { accountJson, prepareEmailAccount } from "./accounts.mjs";
 import { sendReaderCode } from "./reader-auth-email.mjs";
 
 export const APP_ORIGIN = "https://app.satinlore.com";
@@ -126,9 +126,9 @@ export async function verifyPublicReader(request, config) {
   try {
     const response = await authStore(config, "session", { tokenHash: await digest(token) });
     if (!response.ok) return null;
-    const { subject, expiresAt } = await response.json();
+    const { subject, expiresAt, welcomeGranted } = await response.json();
     if (!SUBJECT.test(subject) || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return null;
-    return { subject, expiresAt, authMode: "email", isFounder: false };
+    return { subject, expiresAt, authMode: "email", isFounder: false, ...(welcomeGranted === 1 ? {welcomeGranted: true} : {}) };
   } catch {
     return null;
   }
@@ -227,9 +227,13 @@ async function finishEmailChallenge(purpose, body, env, config) {
   let update = { challenge };
   if (reset) {
     update = { challenge, proof: await authenticateValue(config.key, "password-prehash", password) };
-  } else if (!await ensureEmailAccount(env, config, { subject, expiresAt, authMode: "email", isFounder: false }, issuedAt)) {
-    await authStore(config, "password/cancel", { challenge });
-    return unavailable();
+  } else {
+    const account = await prepareEmailAccount(env, config, {subject, expiresAt, authMode: "email"}, issuedAt, true);
+    if (!account) {
+      await authStore(config, "password/cancel", { challenge });
+      return unavailable();
+    }
+    update.welcomeEligible = account.welcomeEligible;
   }
   const committed = await authStore(config, `password/${reset ? "reset" : "register"}`, update);
   if (committed.status === 401) return invalidCode();
@@ -345,6 +349,7 @@ export class PublicReaderAuth {
       id TEXT PRIMARY KEY REFERENCES password_challenges(id) ON DELETE CASCADE, version TEXT NOT NULL)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS registration_terms (
       subject TEXT PRIMARY KEY REFERENCES password_credentials(subject) ON DELETE CASCADE, version TEXT NOT NULL, accepted_at INTEGER NOT NULL)`);
+    this.sql.exec("CREATE TABLE IF NOT EXISTS verified_welcome_grants (subject TEXT PRIMARY KEY, awarded_at INTEGER NOT NULL, revoked_at INTEGER)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, subject TEXT NOT NULL, expires INTEGER NOT NULL)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS session_subject ON sessions(subject, expires)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS quota (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)");
@@ -387,7 +392,8 @@ export class PublicReaderAuth {
     return this.sql.exec("SELECT salt, digest FROM password_credentials WHERE subject = ?", subject).toArray()[0];
   }
   session(tokenHash, now) {
-    return this.sql.exec("SELECT subject, expires AS expiresAt FROM sessions WHERE token_hash = ? AND expires > ?",
+    return this.sql.exec(`SELECT s.subject, s.expires AS expiresAt, (w.subject IS NOT NULL) AS welcomeGranted FROM sessions s
+      LEFT JOIN verified_welcome_grants w ON w.subject=s.subject AND w.revoked_at IS NULL WHERE s.token_hash=? AND s.expires>?`,
       tokenHash, now).toArray()[0];
   }
   passwordAttemptQuota(subject, client, now) {
@@ -483,6 +489,9 @@ export class PublicReaderAuth {
         const insertedCredential = this.sql.exec("SELECT changes() AS count").one().count === 1;
         if (insertedCredential) {
           this.sql.exec("INSERT INTO registration_terms (subject, version, accepted_at) VALUES (?, ?, ?)", claim.subject, claim.version, claim.issued);
+          if (body.welcomeEligible === true) {
+            this.sql.exec("INSERT OR IGNORE INTO verified_welcome_grants(subject,awarded_at) VALUES(?,?)", claim.subject, now);
+          }
         }
       }
       return json({});
@@ -566,6 +575,7 @@ export class PublicReaderAuth {
         this.storage.transactionSync(() => {
           this.sql.exec("DELETE FROM challenges WHERE subject = ?", body.subject);
           this.sql.exec("DELETE FROM password_challenges WHERE subject = ?", body.subject);
+          this.sql.exec("UPDATE verified_welcome_grants SET revoked_at=? WHERE subject=? AND revoked_at IS NULL", now, body.subject);
           this.sql.exec("DELETE FROM password_credentials WHERE subject = ?", body.subject);
           this.sql.exec("DELETE FROM sessions WHERE subject = ?", body.subject);
         });

@@ -47,6 +47,7 @@
     "PUBLIC_APP_ORIGIN": "https://app.satinlore.com",
     "LAUNCH_PAYMENT_PROVIDER": "stripe",
     "LAUNCH_AI_COST_METERING_ENABLED": "true",
+    "LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD": "100000000000",
     "WHOLE_STORY_LUNA_STUDY_ENABLED": "true",
     "FOUNDER_EMAIL": "team@satinlore.com"
   }

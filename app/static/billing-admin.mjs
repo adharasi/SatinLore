@@ -59,7 +59,14 @@ function edit(action) {
 }
 
 async function reload() {
-  const {promotions, affiliates, checkouts, subscriptionCharges = []} = await call();
+  const {promotions, affiliates, checkouts, subscriptionCharges = [], activity, checkout} = await call();
+  node("checkout-mode").textContent = checkout?.sandbox
+    ? (checkout.enabled ? "Sandbox checkout is open." : "Sandbox checkout is closed.")
+    : (checkout?.enabled ? "Live checkout is open." : "Checkout is closed.");
+  render("payment-totals", activity ?? [], row => {
+    const format = amount => money(row.currency, amount);
+    return [`${row.currency} · Charges ${format(row.charges)} · Refunds ${format(row.refunds)} · Chargebacks ${format(row.chargebacks)} · After reversals ${format(row.charges - row.refunds - row.chargebacks)}`];
+  }, activity ? "No payments recorded in the last 30 days." : "Payment totals are unavailable.");
   render("promotions-list", promotions, row => [
     `${row.code} · ${row.discountBps / 100}% off · ${row.claimed}/${row.maxRedemptions} claimed · ${row.enabled ? "Active" : "Disabled"} `,
     edit(() => fill(promotion, {code: row.code, percent: row.discountBps / 100, limit: row.maxRedemptions,

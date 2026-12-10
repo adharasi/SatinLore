@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-appearance-default="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -16,6 +16,12 @@
     <h1>Billing administration</h1>
     <p id="admin-status" role="status">Loading campaign and order records…</p>
     <button id="reload-billing" type="button">Refresh records</button>
+    <section aria-labelledby="payment-activity-heading">
+      <h2 id="payment-activity-heading">Payments in the last 30 days</h2>
+      <p id="checkout-mode"></p>
+      <ul id="payment-totals"></ul>
+      <p class="billing-note">Amounts use the order currency and the date SatinLore recorded each payment. After reversals shows charges less refunds and chargebacks, before fees or tax deductions.</p>
+    </section>
     <section aria-labelledby="promotions-heading">
       <h2 id="promotions-heading">Promotions</h2>
       <form id="promotion-form">
