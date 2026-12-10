@@ -59,7 +59,7 @@ test("the real feedback form locks its draft while saving and resets only after 
   assert.match(page.nodes.get("feedback-send-status").textContent, /feedback is saved/);
   assert.equal(page.nodes.get("feedback-message").disabled, false);
 });
-test("beta feedback saves locally scoped records and returns denied users to the beta reader", async t => {
+test("beta feedback saves locally scoped records and returns signed-out readers to beta sign-in", async t => {
   const page = feedbackPage(t, {basePath: "/beta"}); await page.settle();
   page.nodes.get("feedback-message").value = "Beta feedback fixture.";
   await page.nodes.get("feedback-form").dispatch("submit");
@@ -67,7 +67,23 @@ test("beta feedback saves locally scoped records and returns denied users to the
   page.access(async () => new Response(null, {status: 401}));
   await page.nodes.get("feedback-refresh").click();
   await page.settle();
-  assert.equal(page.nodes.get("feedback-access").children.at(-1).href, "/beta/?sign-in=feedback");
+  assert.equal(page.nodes.get("feedback-access").children.at(-1).href, "/beta/login?next=feedback");
+});
+test("guest support offers sign-in and hides private feedback until access returns", async t => {
+  const page = feedbackPage(t);
+  await page.settle();
+  page.access(async () => Response.json({authenticated: false, expiresAt: null}));
+  await page.nodes.get("feedback-refresh").click();
+  await page.settle();
+  assert.equal(page.nodes.get("feedback-members").hidden, true);
+  assert.equal(page.nodes.get("feedback-reader-link").hidden, true);
+  assert.equal(page.nodes.get("feedback-access").children.at(-1).href, "/login?next=feedback");
+  page.access(async () => Response.json({authenticated: true, expiresAt: Date.now() + 3600000}));
+  await page.nodes.get("feedback-access").children.find(node => node.tagName === "BUTTON").click();
+  await page.settle();
+  assert.equal(page.nodes.get("feedback-members").hidden, false);
+  assert.equal(page.nodes.get("feedback-reader-link").hidden, false);
+  assert.equal(page.writes.length, 0);
 });
 test("a failed real form request preserves the draft and never renders saved feedback", async t => {
   const page = feedbackPage(t); await page.settle();

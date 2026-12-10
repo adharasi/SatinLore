@@ -53,6 +53,10 @@ for (const [source, target] of entries) {
     if (source === "signup.html") checked = checked
       .replace('<a href="https://satinlore.com/terms" target="_blank" rel="noopener">Terms of Service</a>', "")
       .replace('<a href="https://satinlore.com/privacy" target="_blank" rel="noopener">Privacy Policy</a>', "");
+    if (source === "index.html") checked = checked.replace(
+      '<a class="wordmark" href="https://satinlore.com/" aria-label="SatinLore home" target="_blank" rel="noopener">', "");
+    if (["help.html", "feedback.html", "billing.html"].includes(source)) checked = checked.replace(
+      '<a href="https://satinlore.com/" aria-label="SatinLore home">SatinLore</a>', "");
     if (source === "billing.html") checked = checked
       .replace('<a href="https://satinlore.com/terms" target="_blank" rel="noopener">terms</a>', "")
       .replace('<a href="https://satinlore.com/refunds" target="_blank" rel="noopener">cancellation and refund policy</a>', "");

@@ -95,15 +95,22 @@ export function initializeFeedbackPage() {
   };
   const client = new FeedbackClient({ authorize: async () => guard.check({ fresh: true }) });
   const guard = new HostedAccessGuard({
-    onChange: state => { allowed = state.allowed; if (allowed) $("feedback-access").hidden = true; update(); },
+    onChange: state => {
+      allowed = state.allowed;
+      $("feedback-members").hidden = !allowed;
+      $("feedback-reader-link").hidden = !allowed;
+      $("feedback-plans-link").hidden = !allowed || !document.querySelector('meta[name="satinlore-launch-usage"]');
+      if (allowed) $("feedback-access").hidden = true;
+      update();
+    },
     onLost: () => {
       allowed = false; client.cancel(); ++listEpoch;
       $("feedback-list").replaceChildren();
       status("feedback-history-status", "Check your sign-in to view saved feedback.");
-      $("feedback-access").hidden = false; $("feedback-access").replaceChildren(document.createTextNode("Please check your sign-in to use feedback tools. "));
+      $("feedback-access").hidden = false; $("feedback-access").replaceChildren(document.createTextNode("Sign in to send feedback, see your notes or manage your feedback data. "));
       const retry = document.createElement("button"); retry.type = "button"; retry.textContent = "Check sign-in again";
       retry.addEventListener("click", () => void reload());
-      const login = document.createElement("a"); login.href = appPath("/?sign-in=feedback"); login.textContent = "Go to the reader to sign in";
+      const login = document.createElement("a"); login.href = appPath("/login?next=feedback"); login.textContent = "Sign in";
       $("feedback-access").append(retry, login); update();
     },
   });
