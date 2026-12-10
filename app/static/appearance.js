@@ -34,7 +34,7 @@
       toggle.title = theme === "dark" ? "Use Satin Editorial light mode" : "Use Midnight Ink dark mode";
     }
     const note = document.getElementById("appearance-note");
-    if (note) note.textContent = accountPreference !== null ? "Your account can keep your appearance across devices." : storageAvailable ? "Appearance is saved on this browser." :
+    if (note) note.textContent = accountPreference !== null ? "Your theme syncs across devices." : storageAvailable ? "Appearance is saved on this browser." :
       "Appearance works for this visit. Browser storage is unavailable.";
     if (notify) window.dispatchEvent(new CustomEvent("satinlore:appearance", {detail: {preference, theme, user}}));
   }
