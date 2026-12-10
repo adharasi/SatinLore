@@ -2,6 +2,10 @@ import {appBasePath, appFetch, appPath} from "./access.mjs";
 
 const node = id => document.getElementById(id);
 const status = node("billing-status");
+const privateView = node("billing-private");
+const reconnect = node("billing-reconnect");
+const readerPage = document.querySelector('meta[name="satinlore-reader-page"]')?.content;
+const sessionKey = (appPath("/") === "/beta/" ? "preview." : "") + "satinlore.public-session-change";
 const form = node("plan-form");
 const promo = node("promotion");
 const checkPrice = node("check-price");
@@ -28,6 +32,7 @@ let approved = null, sequence = 0, checking = false, subscription = null, signed
 
 async function api(path, body) {
   const response = await appFetch(path, {
+    ...(readerPage && path === "/api/access" ? {headers: {"X-SatinLore-Reader-Page": readerPage}} : {}),
     credentials: "same-origin", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15000),
     ...(body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {}),
   });
@@ -76,7 +81,7 @@ async function usage() {
   const breakdown = node("credit-breakdown");
   breakdown.hidden = !paidThrough;
   breakdown.textContent = paidThrough ?
-    `${credits(subscriptionCredits)} subscription credits through ${paidThrough} (UTC). ${credits(packCredits)} pack and trial credits.` : "";
+    `${credits(subscriptionCredits)} subscription credits through ${paidThrough} (UTC). ${credits(packCredits)} other credits.` : "";
   const next = displayDate(state.month.endsAt);
   node("usage-note").textContent = next ?
     `The usage limit resets on ${next} (UTC). Analysis in progress can temporarily reserve credits.` :
@@ -147,6 +152,7 @@ async function plans() {
   const wasOpen = purchasesOpen;
   purchasesOpen = state.purchasesAvailable !== false;
   checkPrice.hidden = checkout.hidden = !purchasesOpen;
+  node("billing-payment-terms").hidden = !purchasesOpen;
   node("plans-legend").textContent = purchasesOpen ? "Choose a plan or credit pack" : "Plans and credit packs";
   node("checkout-note").textContent = !purchasesOpen ? "Purchases are not open yet." : state.provider === "stripe" ? "Stripe handles checkout. Credits appear after your payment is confirmed." :
     "Credits appear after your payment is confirmed.";
@@ -176,7 +182,7 @@ async function readOrder() {
   node("order-section").hidden = false;
   const result = node("order-status");
   if (!orderParam) {
-    result.textContent = "Checkout was closed. You can choose a plan or credit pack when you’re ready.";
+    result.textContent = "Checkout was closed.";
     return;
   }
   try {
@@ -342,16 +348,54 @@ async function refreshAccount() {
 }
 
 refresh.addEventListener("click", refreshAccount);
-window.addEventListener("pageshow", event => {
-  if (event.persisted && signedIn) {
-    confirmCancel.disabled = backCancel.disabled = false;
-    void refreshAccount();
+// Keep old account information hidden until the Worker confirms this page still belongs to the reader.
+let checkVersion = 0;
+function concealAccount() {
+  ++checkVersion;
+  privateView.hidden = true;
+}
+
+async function recheckAccount() {
+  if (!signedIn || document.hidden) return;
+  const current = ++checkVersion;
+  reconnect.hidden = true;
+  try {
+    // Older Worker responses lack a page binding. Reload them through the authenticated route.
+    if (!readerPage) return window.location.reload();
+    const access = await api("/api/access");
+    if (current !== checkVersion || document.hidden) return;
+    if (!access.authenticated) return window.location.reload();
+    privateView.hidden = false;
+    await refreshAccount();
+  } catch (error) {
+    if (current !== checkVersion) return;
+    if ([401, 403, 409].includes(error.status)) return window.location.reload();
+    status.textContent = "We couldn’t check your sign-in. Try again to view your credits.";
+    reconnect.hidden = false;
   }
+}
+
+reconnect.addEventListener("click", () => window.location.reload());
+window.addEventListener("storage", event => {
+  if (event.key !== sessionKey) return;
+  concealAccount();
+  window.location.reload();
+});
+window.addEventListener("pagehide", concealAccount);
+window.addEventListener("pageshow", event => {
+  if (!event.persisted) return;
+  confirmCancel.disabled = backCancel.disabled = false;
+  void recheckAccount();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) concealAccount();
+  else void recheckAccount();
 });
 
 try {
   const access = await api("/api/access");
   signedIn = access.authenticated === true;
+  node("billing-reader-link").hidden = !signedIn;
   if (!signedIn) {
     const parameters = new URLSearchParams({next: "billing", ...(ref ? {ref} : {}), ...(order ? {order} : {})});
     const signIn = node("billing-sign-in-link");
@@ -364,6 +408,13 @@ try {
     status.textContent = order ? "Sign in with the account that placed this order." : "Create an account or sign in to view plans and manage AI credits.";
   } else {
     refresh.hidden = false;
+    privateView.hidden = document.hidden;
     await refreshAccount();
   }
-} catch { status.textContent = "Plans and usage are temporarily unavailable."; }
+} catch (error) {
+  if (readerPage && error.status === 409) window.location.reload();
+  else {
+    status.textContent = "Plans and usage are temporarily unavailable.";
+    reconnect.hidden = false;
+  }
+}

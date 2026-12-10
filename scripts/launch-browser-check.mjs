@@ -163,6 +163,14 @@ try {
     await page.waitForURL(app + "/login");
     await expect(page.locator("#workspace-header, #draft-story, script[src$='/app.mjs']")).toHaveCount(0);
   }
+  await page.goto(app + "/help");
+  await expect(page.locator("#help-login-link")).toBeVisible();
+  await expect(page.locator("#help-reader-link")).toBeHidden();
+  await expect(page.locator("#help-credits")).toContainText("100 credits");
+  await page.locator(".help-header a[href='/support']").click();
+  await expect(page.locator("#feedback-access a")).toHaveAttribute("href", "/login?next=feedback");
+  await expect(page.locator("#feedback-members")).toBeHidden();
+  await expect(page.getByRole("link", {name: "team@satinlore.com"})).toBeVisible();
   await visitGuestRoute(link);
   await page.waitForURL(url => url.pathname === "/login" && url.searchParams.get("next") === "billing" &&
     url.searchParams.get("ref") === "FIXTURE-PARTNER");
@@ -188,6 +196,13 @@ try {
   await page.waitForURL(`${app}${link}`);
   await expect(page.locator("#credit-remaining")).toHaveText("100");
   await expect(page.locator("#month-limit")).toHaveText("1,000");
+  await expect(page.locator("#billing-payment-terms")).toBeVisible();
+  const help = await page.context().newPage();
+  await help.goto(app + "/help");
+  await expect(help.locator("#help-reader-link")).toBeVisible();
+  await expect(help.locator("#help-plans-link")).toBeVisible();
+  await expect(help.locator("#help-login-link")).toBeHidden();
+  await help.close();
   assert.equal((await readUsage(page)).credits.trial, 1_000_000_000);
   assert.equal(await sceneRequest(page), 200);
   assert.equal(modelCalls, 1);
@@ -286,6 +301,7 @@ try {
   await page.context().setExtraHTTPHeaders({"X-Fixture-Purchases": "paused", "X-Fixture-Analysis": "paused"});
   await page.goto(`${app}/billing`);
   await expect(page.locator("#checkout-note")).toHaveText("Purchases are not open yet.");
+  await expect(page.locator("#billing-payment-terms")).toBeHidden();
   await expect(page.locator("#monthly-options .billing-option")).toHaveCount(3);
   await expect(page.locator("#top-up-options .billing-option")).toHaveCount(3);
   await expect(page.locator("#monthly-options")).toContainText("$9.99 / month");
@@ -299,7 +315,7 @@ try {
   await page.getByRole("button", {name: "Refresh usage"}).click();
   await expect(page.locator("#analysis-availability")).toHaveText("You have reached your monthly AI usage limit. You can keep reading.");
   await page.context().setExtraHTTPHeaders({});
-  await page.getByRole("link", {name: "Back to the reader"}).click();
+  await page.getByRole("link", {name: "Open reader", exact: true}).click();
   await expect(page.locator("#public-account")).toBeVisible();
   const onboarding = page.locator("#experience-dialog");
   await expect(onboarding).toBeVisible();
