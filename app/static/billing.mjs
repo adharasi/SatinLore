@@ -61,7 +61,15 @@ async function usage() {
   if (state.unit !== "nano_usd") throw new Error("Usage could not be loaded.");
   const subscriptionCredits = state.subscription?.remaining ?? 0;
   const packCredits = state.credits.remaining;
-  node("credit-remaining").textContent = credits(packCredits + subscriptionCredits);
+  const balance = packCredits + subscriptionCredits;
+  node("credit-remaining").textContent = credits(balance);
+  const availability = node("analysis-availability");
+  availability.hidden = state.available !== false;
+  if (!availability.hidden) {
+    const reason = balance === 0 ? "You have no credits available for AI analysis." :
+      state.month.remaining === 0 ? "You have reached your monthly AI usage limit." : "AI analysis is temporarily unavailable.";
+    availability.textContent = reason + " You can keep reading.";
+  }
   node("month-used").textContent = credits(state.month.used);
   node("month-limit").textContent = credits(state.month.limit);
   const paidThrough = displayDate(state.subscription?.endsAt);

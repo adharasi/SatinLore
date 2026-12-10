@@ -99,6 +99,7 @@ const accountLibrary = publicMode ? new AccountLibrary({request: appFetch,
 }) : null;
 const sessionChangeKey = storageKey("satinlore.public-session-change");
 let pendingAccountLibrary = null, localLibraryReady = Promise.resolve();
+let accountLibraryFailed = false;
 let accountPreferences = null;
 let accountExperience = null, guestExperience = null;
 const offeredExperience = new Set();
@@ -454,9 +455,14 @@ function renderLibrary() {
   if (!$("library-panel").hidden && (focused?.storyId || focused?.storyActionId)) {
     (nextFocus && !nextFocus.disabled ? nextFocus : $("library-search")).focus({preventScroll: true});
   }
+  let accountNotice = "";
+  if (publicSignedIn && pendingAccountLibrary) accountNotice = "Loading your account stories…";
+  else if (publicSignedIn && accountLibraryFailed) accountNotice = "Your account stories could not load.";
+  text("account-library-status", accountNotice);
+  $("account-library-status").hidden = !accountNotice;
   const emptyResult = libraryQuery ? "No story titles match your search." :
     folderFilter !== "all" ? "This shelf is empty. Add a story here or switch to All stories." : "";
-  text("library-results", !visible.length && emptyResult ? emptyResult :
+  text("library-results", !stories.length || (!visible.length && accountNotice) ? "" : !visible.length && emptyResult ? emptyResult :
     `${visible.length} of ${stories.length} ${stories.length === 1 ? "story" : "stories"}`);
   const nextTabs = JSON.stringify(stories.map(story => [story.id, story.title, story.lastOpenedAt, story.deleting]).concat([[activeId, libraryMutation]]));
   if (tabSignature !== nextTabs) {
@@ -466,7 +472,10 @@ function renderLibrary() {
   }
   text("library-status", libraryLoading ? "Opening your local library…" : libraryError || (stories.length ?
     (publicMode ? "Save a story to your account to read it across devices. Session-only stories clear on reload." :
-      "Saved stories stay on this browser. Session-only stories clear on reload.") : "No stories yet. Add one to start reading."));
+      "Saved stories stay on this browser. Session-only stories clear on reload.") : accountNotice ? "" : "No stories yet. Add one to start reading."));
+  const retry = $("retry-account-library");
+  retry.hidden = !publicSignedIn || !accountLibraryFailed;
+  retry.disabled = Boolean(pendingAccountLibrary);
   $("delete-all").disabled = libraryLoading || libraryMutation || (!stories.some(story => !story.accountOwner) && !folders.length && !libraryError);
 }
 
@@ -1859,6 +1868,13 @@ $("rename-folder")?.addEventListener("click", () => { const folder = folders.fin
 $("delete-folder")?.addEventListener("click", () => { const folder = folders.find(value => value.id === folderFilter); if (!folder) return; pause("Choose whether to remove this shelf."); if (confirm(`Remove the shelf “${folder.name}”? Its stories will move to Unfiled.`)) void changeFolder("delete"); });
 $("story-folder")?.addEventListener("change", event => moveStoryToShelf(event.target.value));
 $("move-story-to-shelf").addEventListener("click", () => { moveStoryToShelf(folderFilter); $("folder-filter").focus(); });
+$("retry-account-library")?.addEventListener("click", async event => {
+  const button = event.currentTarget;
+  const owner = await loadAccountLibrary();
+  if (publicSignedIn && !$("library-panel").hidden && (document.activeElement === button || document.activeElement === document.body)) {
+    (owner ? $("library-search") : button).focus({preventScroll: true});
+  }
+});
 $("library-search")?.addEventListener("input", event => { libraryQuery = event.target.value; renderLibrary(); });
 $("library-sort")?.addEventListener("change", event => { librarySort = event.target.value; renderLibrary(); });
 $("import-backup-trigger")?.addEventListener("click", () => $("import-backup").click());
@@ -2302,6 +2318,7 @@ function loadAccountLibrary() {
       const snapshot = await accountLibrary.open();
       await localLibraryReady;
       if (!publicSignedIn || pendingAccountLibrary !== task || snapshot.owner !== accountLibrary.owner) return null;
+      accountLibraryFailed = false;
       for (const record of snapshot.stories) {
         const id = stories.some(story => story.id === record.id) ? createStoryId() : record.id;
         const story = makeStory({...record, id, accountId: record.id, accountOwner: snapshot.owner});
@@ -2322,13 +2339,20 @@ function loadAccountLibrary() {
       else { display(); renderLibrary(); }
       return snapshot.owner;
     } catch {
-      if (pendingAccountLibrary === task && publicSignedIn) show("Your account library could not be opened. Try saving again or reload to reopen it.");
+      if (pendingAccountLibrary === task && publicSignedIn) {
+        accountLibraryFailed = true;
+        if ($("library-panel").hidden) show("Your account stories could not load. Open the library to try again.");
+      }
       return null;
     } finally {
-      if (pendingAccountLibrary === task) pendingAccountLibrary = null;
+      if (pendingAccountLibrary === task) {
+        pendingAccountLibrary = null;
+        renderLibrary();
+      }
     }
   })();
   pendingAccountLibrary = task;
+  renderLibrary();
   return task;
 }
 
@@ -2398,7 +2422,7 @@ function clearAccountLibrary() {
   clearAllNocturneContext();
   if (currentStory()) syncReaderMapping(currentStory());
   accountLibrary.forgetResumePositions();
-  accountLibrary.clear(); pendingAccountLibrary = null; accountPreferences = null;
+  accountLibrary.clear(); pendingAccountLibrary = null; accountLibraryFailed = false; accountPreferences = null;
   experienceDialog.close({restore: false});
   if (accountExperience) {
     accountExperience = null;
@@ -2477,7 +2501,7 @@ if (publicMode) {
   if (signupLink) signupLink.href = appPath(signupPath(window.location?.search));
   if (document.querySelector('meta[name="satinlore-launch-usage"]')) {
     const billing = $("public-billing-link");
-    if (billing) billing.hidden = false;
+    if (billing) { billing.href = appPath("/billing"); billing.hidden = false; }
   }
   text("account-storage-description", "Choose Save to my account on any story you want to open on other devices. Your reading settings and toy presets also sync when you sign in.");
   publicAccount = mountPublicAccount({document,
