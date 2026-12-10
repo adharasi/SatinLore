@@ -85,12 +85,16 @@ export function mountAccountWorkspace({client,welcomeMount,settingsMount,presetM
     if(welcomeMount)welcomeMount.hidden=publicMode||!client.hosted||state.registered;
     create.disabled=state.busy;retry.disabled=state.busy;
     status.textContent=note||state.message||(state.state==='loading'?'Checking your account…':'Your email has already been verified by private sign-in.');
-    settingsStatus.textContent=publicMode?(state.registered?'Choose Save to my account to open a story on other devices. Session-only stories stay in this tab and browser-saved stories stay on this browser.':'Sign in with your email to save stories, reading settings and toy presets to your account.'):
+    settingsStatus.textContent=publicMode?(note||state.message||(state.state==='loading'?'Loading your account…':state.state==='local'?'Sign in to save stories and preferences.':'')):
       state.registered?'Your toy presets sync across the app and beta. Use Save on this browser to keep a story.':client.hosted?'Set up saved presets from the welcome panel.':'Account presets are available in the signed-in hosted app.';
     if(publicMode){
       const guest=state.state==='local';
       if(guest&&lastRegistered){selected='';name.value='';scope.value='account';deleteChoice.checked=false;}
-      refresh.hidden=exportButton.hidden=deletion.hidden=guest;
+      settingsStatus.hidden=!settingsStatus.textContent;
+      refresh.hidden=guest||state.state==='ready';
+      refresh.disabled=state.busy;
+      exportButton.hidden=guest||!state.presets.length;
+      deletion.hidden=guest||!state.registered;
       picker.hidden=apply.hidden=remove.hidden=saveDetails.hidden=guest;
       signIn.hidden=!guest;
     }

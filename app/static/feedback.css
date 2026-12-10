@@ -52,4 +52,5 @@
 .feedback-intro a { overflow-wrap:anywhere; }
 .feedback-page select { font-size:1rem; }
 #feedback-access { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
-#feedback-access a { font-weight:600; }
+#feedback-access a { border-radius:8px; color:var(--on-action); background:var(--action); padding:10px 16px; margin-left:0; text-decoration:none; font-weight:600; }
+#feedback-access button { padding-inline:4px; border-color:transparent; text-decoration:underline; text-underline-offset:4px; }

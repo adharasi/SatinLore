@@ -28,7 +28,19 @@ async function browserPage(width, account = {pendingPassword: "", savedPassword:
     const beta = url.pathname.startsWith("/beta/");
     const path = beta ? url.pathname.slice("/beta".length) : url.pathname;
     requestedPaths.push(path);
-    if (path === "/api/access") return route.fulfill({json: authenticated ? signedIn : guest});
+    if (!authenticated && (path === "/" || path === "/index.html")) {
+      const feedback = url.searchParams.get("sign-in") === "feedback" ? "?next=feedback" : "";
+      // A browser HTTP redirect would escape Playwright's route interception.
+      const target = (beta ? "/beta" : "") + "/login" + feedback;
+      return route.fulfill({contentType: "text/html", body: `<meta http-equiv="refresh" content="0;url=${target}">`});
+    }
+    if (path === "/api/access") {
+      const currentPage = await request.headerValue("X-SatinLore-Reader-Page");
+      if (authenticated && currentPage && currentPage !== (account.owner ?? testOwner)) {
+        return route.fulfill({status: 409, json: {error: "Account changed"}});
+      }
+      return route.fulfill({json: authenticated ? signedIn : guest});
+    }
     if (request.method() === "POST") posts.push({path, body: request.postDataJSON()});
     if (path === "/api/auth/register") {
       account.pendingPassword = request.postDataJSON().password;
@@ -100,65 +112,59 @@ async function browserPage(width, account = {pendingPassword: "", savedPassword:
     if (!/^(?:(?:index|signup|feedback|help)\.html|static\/[A-Za-z0-9_.\/-]+)$/.test(file) || file.includes("..")) return route.fulfill({status: 404});
     let body = await readFile(new URL("../dist/private-app/" + file, import.meta.url));
     if (file.endsWith(".html")) body = body.toString("utf8").replace("</head>", '<meta name="satinlore-public-auth" content="true"><meta name="satinlore-reader-mode" content="live"></head>');
+    if (file === "index.html") body = body.replace("<html ", '<html data-reader-locked="checking" ')
+      .replace("</head>", `<meta name="satinlore-reader-page" content="${account.owner ?? testOwner}"></head>`);
     if (beta && file === "signup.html") body = body.replace("<head>", '<head><meta name="satinlore-base-path" content="/beta">');
     return route.fulfill({contentType: mime[file.split(".").at(-1)], body});
   });
   return {context, page: await context.newPage(), posts, account, requestedPaths};
 }
 
-async function checkPasswordButtons() {
+async function checkPasswordFields() {
   const {context, page, posts} = await browserPage(320);
   const marker = "dummy clipboard test phrase";
-  await page.goto(origin + "/signup");
-  await expect(page.getByRole("button", {name: "Paste password"})).toBeVisible();
-  await expect(page.getByRole("button", {name: "Generate password"})).toBeVisible();
-  await context.grantPermissions(["clipboard-read", "clipboard-write"], {origin});
-  await page.goto(origin + "/beta/signup");
-  const field = page.locator("#public-register-form").getByLabel("Password", {exact: true});
-  const registerStatus = page.locator("#register-password-status");
-  const paste = page.getByRole("button", {name: "Paste password"});
-  await expect(field).toHaveAttribute("autocomplete", "new-password");
-  await page.evaluate(text => navigator.clipboard.writeText(text), marker);
-  await field.focus();
-  await field.press("Control+v");
-  await expect(field).toHaveValue(marker);
-  await field.fill("");
-  await paste.focus();
-  await paste.press("Enter");
-  await expect(field).toHaveValue(marker);
-  await expect(field).toBeFocused();
-  await expect(registerStatus).toHaveText("Password pasted.");
-  await page.getByRole("button", {name: "Show password"}).click();
-  await page.getByRole("button", {name: "Generate password"}).click();
-  await expect(field).toHaveAttribute("type", "password");
-  assert.ok(await field.evaluate(input => /^[a-z2-9]{5}(-[a-z2-9]{5}){4}$/u.test(input.value)));
-  assert.ok(await page.evaluate(() => document.querySelector("#public-register-password").value === document.querySelector("#public-confirm-password").value));
-  await expect(registerStatus).toContainText("Use Show to save it");
-  await page.getByRole("button", {name: "Show password"}).click();
-  await expect(field).toHaveAttribute("type", "text");
-  await field.fill(marker);
-  await expect(registerStatus).toBeEmpty();
-  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
-
-  await page.goto(origin + "/beta/login");
-  const login = page.locator("#public-login-form").getByLabel("Password", {exact: true});
-  const loginStatus = page.locator("#login-password-status");
-  await expect(login).toHaveAttribute("autocomplete", "current-password");
-  await expect(page.getByRole("button", {name: "Generate password"})).toHaveCount(0);
-  await page.evaluate(text => navigator.clipboard.writeText(text), marker);
-  await paste.click();
-  await expect(login).toHaveValue(marker);
-  await page.evaluate(() => navigator.clipboard.writeText(""));
-  await paste.click();
-  await expect(loginStatus).toContainText("clipboard is empty");
-  await expect(login).toBeFocused();
-  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {value: {
-    readText: () => Promise.reject(new DOMException("Dummy permission denial", "NotAllowedError")),
-  }}));
-  await paste.click();
-  await expect(loginStatus).toContainText("touch and hold");
-  await expect(login).toHaveValue(marker);
-  await expect(login).toBeFocused();
+  await context.grantPermissions(["clipboard-write"], {origin});
+  for (const path of ["/signup", "/beta/signup", "/login", "/beta/login"]) {
+    await page.goto(origin + path);
+    await expect(page.getByRole("link", {name: "SatinLore home"})).toHaveAttribute("href", "https://satinlore.com/");
+    await expect(page.getByRole("link", {name: "Back to reader"})).toHaveCount(0);
+    await expect(page.getByRole("button", {name: /paste|generate/i})).toHaveCount(0);
+    const registering = path.endsWith("/signup");
+    const field = page.getByLabel("Password", {exact: true}).filter({visible: true});
+    await expect(field).toHaveAttribute("autocomplete", registering ? "new-password" : "current-password");
+    await page.evaluate(text => navigator.clipboard.writeText(text), marker);
+    await field.press("Control+v");
+    await expect(field).toHaveValue(marker);
+    await page.getByRole("button", {name: "Show password", exact: true}).press("Enter");
+    await expect(field).toHaveAttribute("type", "text");
+    await page.getByRole("button", {name: "Hide password", exact: true}).press("Enter");
+    await expect(field).toHaveAttribute("type", "password");
+    if (registering) {
+      const confirmation = page.getByLabel("Confirm password", {exact: true});
+      await expect(confirmation).toHaveAttribute("autocomplete", "new-password");
+      await confirmation.press("Control+v");
+      await expect(confirmation).toHaveValue(marker);
+      await expect(page.locator("#public-password-help")).toHaveText("Use at least 15 characters.");
+      await page.locator("#public-register-email").fill(email);
+      await page.locator("#public-adult").check();
+      await page.getByRole("checkbox", {name: /I agree to the Terms and Conditions/}).check();
+      await field.fill("x".repeat(257));
+      await expect(field).toHaveValue("x".repeat(257));
+      await page.locator("#public-register").click();
+      await expect(page.locator("#public-account-status")).toContainText("128");
+      await field.fill(password);
+      await page.locator("#public-register").click();
+      await expect(confirmation).toBeFocused();
+      await expect(page.locator("#public-match-error")).toContainText("don’t match");
+    } else {
+      await page.locator("#public-email").fill(email);
+      await field.fill("x".repeat(257));
+      await expect(field).toHaveValue("x".repeat(257));
+      await page.locator("#public-login").click();
+      await expect(page.locator("#public-account-status")).toContainText("128");
+    }
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  }
   assert.equal(posts.length, 0);
   await context.close();
 }
@@ -167,7 +173,7 @@ async function fillRegistration(signup, address) {
   await signup.locator("#public-register-email").fill(address);
   await signup.locator("#public-register-password").fill(password);
   await signup.getByLabel("Confirm password", {exact: true}).fill(password);
-  await expect(signup.getByRole("link", {name: "Terms of Service"})).toHaveAttribute("href", "https://satinlore.com/terms");
+  await expect(signup.getByRole("link", {name: "Terms and Conditions"})).toHaveAttribute("href", "https://satinlore.com/terms");
   await expect(signup.getByRole("link", {name: "Privacy Policy", exact: true})).toHaveAttribute("href", "https://satinlore.com/privacy");
   await expect(signup.locator("#public-terms")).not.toBeChecked();
   await signup.locator("#public-adult").check();
@@ -268,12 +274,10 @@ async function checkExpiredResends() {
   }
 }
 
-async function registerAndSignIn(page, {wrongFirst = false, remember = false, completeInSignup = false} = {}) {
-  await expect(page.locator("#public-account-dialog")).toBeVisible();
-  const readerUrl = page.url();
-  const feedback = new URL(readerUrl).searchParams.get("sign-in") === "feedback";
-  const [signup] = await Promise.all([page.context().waitForEvent("page"), page.locator("#public-show-register").click()]);
-  await signup.waitForURL(origin + (feedback ? "/signup?next=feedback" : "/signup"));
+async function registerAndSignIn(signup, {wrongFirst = false, remember = false} = {}) {
+  await expect(signup.locator("#public-login-form")).toBeVisible();
+  await expect(signup.locator("#workspace-header, #draft-story")).toHaveCount(0);
+  await signup.locator("#signup-sign-in").click();
   await expect(signup.locator("#public-register-form")).toBeVisible();
   await expect(signup.locator("#workspace-header, #draft-story, script[src$='/app.mjs']")).toHaveCount(0);
   const fits = await signup.locator("body").evaluate(body => body.scrollWidth <= document.documentElement.clientWidth);
@@ -285,16 +289,9 @@ async function registerAndSignIn(page, {wrongFirst = false, remember = false, co
   await expect(signup.locator("#public-account-status")).toContainText("Email verified");
   await expect(signup.locator("#public-email")).toHaveValue(email);
   await expect(signup.locator("#public-register-password")).toHaveValue("");
-  assert.equal(page.url(), readerUrl, "Creating an account does not navigate the original reader tab.");
-  if (!completeInSignup) {
-    await signup.close();
-    await page.locator("#public-email").fill(email);
-  }
-  const signInPage = completeInSignup ? signup : page;
-  await signInPage.locator("#public-password").fill(password);
-  await signInPage.locator("#public-remember").setChecked(remember);
-  await signInPage.locator("#public-login").click();
-  return signInPage;
+  await signup.locator("#public-password").fill(password);
+  await signup.locator("#public-remember").setChecked(remember);
+  await signup.locator("#public-login").click();
 }
 
 async function setMaximum(page, maximum) {
@@ -308,7 +305,7 @@ async function checkDeviceSetupDeferral() {
   const {context, page, account, requestedPaths} = await browserPage(800);
   account.savedPassword = password;
   async function login(tab, address) {
-    await tab.locator("#public-account").click();
+    await tab.waitForURL(origin + "/login");
     await tab.locator("#public-email").fill(address);
     await tab.locator("#public-password").fill(password);
     await tab.locator("#public-login").click();
@@ -341,6 +338,7 @@ async function checkDeviceSetupDeferral() {
     await sibling.locator("#public-account-close").click();
     account.email = "another.reader@example.test";
     account.owner = "00000000-0000-4000-8000-000000000002";
+    await sibling.goto(origin);
     await login(sibling, account.email);
     await expect(sibling.getByRole("heading", {name: "How should your toy feel?"})).toBeVisible();
   } finally {
@@ -377,13 +375,17 @@ async function checkUnavailablePairing(page, requestedPaths) {
 }
 
 try {
-  await checkPasswordButtons();
+  await checkPasswordFields();
   await checkExpiredResends();
   await checkDeviceSetupDeferral();
   const desktop = await browserPage(1440), {page, posts} = desktop;
   await page.goto(origin);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.locator("#public-account")).toHaveAccessibleName("Sign in");
+  await registerAndSignIn(page, {wrongFirst: true, remember: true});
+  await page.waitForURL(origin + "/");
+  await completeExperience(page);
+  await page.locator("#setup-close").click();
+  await expect(page.locator("#public-account")).toHaveAccessibleName("Account, signed in");
   await expect(page.locator("#public-account-dialog")).not.toBeVisible();
   await page.locator("#toggle-settings").click();
   await expect(page.locator("#scene-model")).toBeEnabled();
@@ -409,18 +411,14 @@ try {
   await expect(page.locator("#story-title")).toHaveText("Synthetic browser story");
   await expect(page.locator("#connect")).toHaveAccessibleName("Pair your toy");
   await expect(page.locator("#start")).toBeDisabled();
-  await expect(page.locator("#start-help")).toContainText("Sign in to connect your toy");
+  await expect(page.locator("#reader-lock")).toBeHidden();
   await expect(page.getByText(/simulator/i)).toHaveCount(0);
   assert.equal(desktop.requestedPaths.some(path => /beta-toolkit|profile-simulator|simulator-view/.test(path)), false);
   await page.locator("#scene-model").selectOption("nocturne");
-  await expect(page.locator("#nocturne-sign-in")).toBeVisible();
+  await expect(page.locator("#nocturne-sign-in")).toBeHidden();
   await page.locator("#choose-toy").click();
   await page.locator("#setup-model").selectOption("flexer");
 
-  await expect(page.locator("#setup-primary")).toHaveText("Sign in to connect Flexer");
-  await page.locator("#setup-primary").click();
-  await registerAndSignIn(page, {wrongFirst: true, remember: true});
-  await completeExperience(page);
   await expect.poll(() => desktop.account.preferences?.experience).toEqual({
     quiet: "continuous", edging: true, maximum: 7, rhythm: "gentle", peakPattern: "steady",
   });
@@ -445,6 +443,8 @@ try {
   await expect(feedback.locator("#feedback-list")).toContainText("Received");
   await feedback.close();
   await page.locator("#public-account").click();
+  await expect(page.locator("#public-account-heading")).toBeFocused();
+  await expect(page.locator("#public-account-intro")).toBeHidden();
   await page.locator("#public-sign-out").click();
   await expect(page.locator("#public-account-status")).toContainText("You’re signed out");
   await expect(page.locator("#public-email")).toHaveValue("");
@@ -455,20 +455,23 @@ try {
   await checkCodeCorrection(page, page.locator("#public-reset-code"), page.locator("#public-reset"));
   await page.locator("#public-reset").click();
   await expect(page.locator("#public-account-status")).toContainText("Password changed");
-  await expect(page.locator("#public-account")).toHaveAccessibleName("Sign in");
+  await expect(page.locator("#reader-lock")).toBeVisible();
   await page.locator("#public-password").fill(password);
   await page.locator("#public-login").click();
   await expect(page.locator("#public-account-status")).toContainText("incorrect");
   await expect(page.locator("#public-password")).toBeFocused();
   await page.locator("#public-account-close").click();
-  await expect(page.locator("#story-title")).toHaveText("Synthetic browser story");
-  await expect(page.locator("#nocturne-sign-in")).toBeVisible();
+  await expect(page.locator("#story-title")).toBeHidden();
+  await expect(page.locator("#draft-story")).toBeHidden();
+  await expect(page.locator("#reader-lock")).toBeVisible();
   assert.equal(posts.some(entry => entry.path === "/api/account/library" && entry.body.action === "saveStory"), false, "Reading, signing in and onboarding never save stories to an account automatically.");
 
-  await page.locator("#save-account-story").click();
+  await page.locator("#reader-lock-login").click();
   await page.locator("#public-email").fill(email);
   await page.locator("#public-password").fill(replacementPassword);
   await page.locator("#public-login").click();
+  await expect(page.locator("#story-title")).toHaveText("Synthetic browser story");
+  await page.locator("#save-account-story").click();
   await expect(page.locator("#save-dialog")).toBeVisible();
   await expect(page.locator("#save-heading")).toHaveText("Save to your account?");
   assert.equal(posts.some(entry => entry.path === "/api/account/library" && entry.body.action === "saveStory"), false, "An account save still needs explicit confirmation after login.");
@@ -543,6 +546,18 @@ try {
   await recovery.page.locator("#draft-story").fill("A reader watched a lantern sway.");
   await recovery.page.locator("#open-draft").click();
   await expect(recovery.page.locator("#story-title")).toHaveText("Visit-only story");
+  const originalOwner = recovery.account.owner;
+  recovery.account.owner = "00000000-0000-4000-8000-000000000003";
+  const recheck = () => recovery.page.evaluate(() => {
+    window.dispatchEvent(new StorageEvent("storage", {key: "satinlore.public-session-change"}));
+  });
+  await recheck();
+  await expect(recovery.page.locator("#reader-lock-switch")).toBeVisible();
+  await expect(recovery.page.locator("#story-title")).toBeHidden();
+  await expect(recovery.page.locator("#paragraph")).toBeHidden();
+  recovery.account.owner = originalOwner;
+  await recheck();
+  await expect(recovery.page.locator("#story-title")).toBeVisible();
   if (!await recovery.page.locator("#library-panel").isVisible()) await recovery.page.locator("#toggle-library").click();
   await expect(recovery.page.locator("#account-library-status")).toContainText("could not load");
   libraryOnline = true;
@@ -559,8 +574,8 @@ try {
   const second = await browserPage(1440, desktop.account);
   await second.page.goto(origin);
   await expect(second.page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(second.page.locator("#story-list")).toBeEmpty();
-  await second.page.locator("#public-account").click();
+  await expect(second.page.locator("#story-list")).toHaveCount(0);
+  await second.page.waitForURL(origin + "/login");
   await second.page.locator("#public-email").fill(email);
   await second.page.locator("#public-password").fill(replacementPassword);
   await second.page.locator("#public-login").click();
@@ -571,7 +586,7 @@ try {
   await expect(second.page.locator("#experience-dialog")).toBeHidden();
   await expect(second.page.locator("#nocturne-peak-settings")).toBeHidden();
   await second.page.locator("#open-app-settings").click();
-  const preview = second.page.getByRole("button", {name: "Preview onboarding"});
+  const preview = second.page.getByRole("button", {name: "Preview setup"});
   const savedExperience = {...second.account.preferences.experience};
   await preview.click();
   await expect(second.page.getByRole("heading", {name: "How should your toy feel?"})).toBeVisible();
@@ -580,7 +595,7 @@ try {
   await second.page.locator("#experience-quiet").selectOption("edging");
   await expect(second.page.locator("#experience-quiet-help")).toBeVisible();
   await second.page.locator("#experience-save").click();
-  await expect(second.page.getByRole("heading", {name: "Onboarding preview complete"})).toBeVisible();
+  await expect(second.page.getByRole("heading", {name: "Setup preview complete"})).toBeVisible();
   await expect(second.page.locator("#setup-dialog")).toBeHidden();
   assert.deepEqual(second.account.preferences.experience, savedExperience, "The onboarding preview does not write account preferences.");
   await second.page.getByRole("button", {name: "Back to Settings"}).click();
@@ -610,6 +625,13 @@ try {
   await expect(second.page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(sibling.locator("#story-list")).toBeEmpty();
   await expect(sibling.locator("#paragraph")).toBeEmpty();
+  await expect(sibling.locator("#reader-lock-login")).toBeVisible();
+  await expect(sibling.locator("#empty-workspace")).toBeHidden();
+  await expect(second.page.locator("#workspace-header")).toBeHidden();
+  await second.page.locator("#public-account-close").click();
+  await second.page.keyboard.press("Escape");
+  await expect(second.page.locator("#reader-lock")).toBeVisible();
+  await expect(second.page.locator("#draft-story")).toBeHidden();
   await second.context.close();
 
   await page.locator("#settings-story-tab").click();
@@ -622,14 +644,15 @@ try {
   const mobile = await browserPage(320);
   await mobile.page.goto(origin + "/support");
   await mobile.page.getByRole("link", {name: /sign in/i}).click();
+  await mobile.page.waitForURL(origin + "/login?next=feedback");
+  await registerAndSignIn(mobile.page);
+  await mobile.page.waitForURL(origin + "/support");
+  await expect(mobile.page.locator("#feedback-send")).toBeEnabled();
+  await mobile.page.goto(origin);
   const headerFits = await mobile.page.locator("#workspace-header").evaluate(node => node.scrollWidth <= node.clientWidth);
   assert.equal(headerFits, true, "Reader controls fit a 320px viewport.");
   await expect(mobile.page.locator("#public-account-label")).toBeVisible();
   await expect(mobile.page.locator(".header-feedback-link span")).toBeVisible();
-  mobile.page = await registerAndSignIn(mobile.page, {completeInSignup: true});
-  await mobile.page.waitForURL(origin + "/support");
-  await expect(mobile.page.locator("#feedback-send")).toBeEnabled();
-  await mobile.page.goto(origin);
   const onboarding = mobile.page.locator("#experience-dialog");
   await expect(onboarding).toBeVisible();
   assert.equal(await onboarding.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth), true, "Onboarding fits a 320px viewport.");
@@ -640,11 +663,28 @@ try {
   await mobile.page.locator("#setup-close").click();
   await mobile.page.setViewportSize({width: 320, height: 568});
   await mobile.page.evaluate(() => window.scrollTo(0, 0));
+  const home = mobile.page.getByRole("link", {name: "SatinLore home", exact: true});
+  await expect(home).toHaveAttribute("href", "https://satinlore.com/");
+  await expect(home).toHaveAttribute("target", "_blank");
+  await expect(mobile.page.locator("#draft-title")).toHaveAttribute("placeholder", /optional/);
+  await expect(mobile.page.locator("#empty-new-story")).toHaveText("Open file");
   const draftAction = await mobile.page.locator("#open-draft").boundingBox();
   const dock = await mobile.page.locator("#transport").boundingBox();
   assert.ok(draftAction.y + draftAction.height <= dock.y, `A short phone shows Read story above the dock (${draftAction.y + draftAction.height} ≤ ${dock.y}).`);
+  for (const [width, height] of [[390, 844], [421, 740], [540, 720], [700, 760], [1024, 768], [1280, 720], [1366, 768]]) {
+    await mobile.page.setViewportSize({width, height});
+    await mobile.page.evaluate(() => window.scrollTo(0, 0));
+    await expect.poll(() => mobile.page.evaluate(() => {
+      const action = document.getElementById("open-draft").getBoundingClientRect();
+      const dock = document.getElementById("transport").getBoundingClientRect();
+      return document.documentElement.scrollWidth <= innerWidth && action.bottom <= dock.top;
+    }), {message: "Story action fits above playback controls at " + width}).toBe(true);
+  }
+  await mobile.page.setViewportSize({width: 320, height: 568});
   await mobile.page.locator("#draft-story").fill("The receipt listed three cab fares and their payment dates.");
   await mobile.page.locator("#open-draft").click();
+  await expect(mobile.page.locator("#save-status")).toHaveText("Not saved");
+  await expect(mobile.page.locator("#session-only")).toBeHidden();
   await expect(mobile.page.locator("#analysis-status")).toHaveText("No scene changes detected");
   await expect(mobile.page.locator("#story-toy-recommendations")).toBeHidden();
   await mobile.page.goto(origin + "/help");
@@ -671,5 +711,5 @@ try {
   await direct.page.waitForURL(origin + "/");
   await direct.context.close();
   assert.deepEqual(errors, []);
-  console.log("Public reader Chromium smoke passed: model selection, movement-based toy recommendations, guest reading, email verification and password recovery, onboarding, unavailable Lovense pairing, Nocturne analysis, feedback, cross-context story and preference sync, sign-out, and 320px onboarding.");
+  console.log("Public reader Chromium smoke passed: model selection, movement-based toy recommendations, verified entry, session locking, email verification and password recovery, onboarding, unavailable Lovense pairing, Nocturne analysis, feedback, cross-context story and preference sync, sign-out, and 320px onboarding.");
 } finally { await browser.close(); }

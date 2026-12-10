@@ -14,11 +14,21 @@
   <script type="module" src="/static/app.mjs"></script>
 </head>
 <body data-library-open="true" data-settings-open="false" data-focus="false" data-reading-width="wide">
+  <section id="reader-lock" hidden aria-labelledby="reader-lock-heading">
+    <div>
+      <h1 id="reader-lock-heading">Sign in to continue</h1>
+      <p id="reader-lock-message" role="status">Checking your sign-in…</p>
+      <button id="reader-lock-login" type="button" class="primary" hidden>Sign in</button>
+      <button id="reader-lock-retry" type="button" class="quiet-control" hidden>Check again</button>
+      <a href="https://satinlore.com/" rel="noreferrer">Home</a>
+      <a id="reader-lock-switch" href="/" target="_blank" rel="noopener" hidden>Open the other account in a new tab</a>
+    </div>
+  </section>
   <a id="skip-to-story" class="skip-link" href="#main-content">Skip to your story</a>
   <header id="workspace-header" class="workspace-header">
     <div class="header-library">
       <button id="toggle-library" class="quiet-control header-icon" aria-label="Library" aria-controls="library-panel" aria-expanded="true" title="Open or close the library"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h5v16H4zM12 4h3v16h-3zM18 5l3 14"/></svg></button>
-      <span class="wordmark">SatinLore<span class="wordmark-dot">.</span></span>
+      <a class="wordmark" href="https://satinlore.com/" aria-label="SatinLore home" target="_blank" rel="noopener">SatinLore<span class="wordmark-dot">.</span><span class="visually-hidden"> (opens in a new tab)</span></a>
     </div>
     <div class="header-story"><span id="header-story-title">A little space for your next story</span><div id="story-tabs" class="story-tabs" role="tablist" aria-label="Open stories"></div></div>
     <a class="header-feedback-link" href="/support" target="_blank" rel="noopener" aria-label="Send feedback (opens in a new tab)" title="Send feedback"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4zM8 9h8m-8 3h6"/></svg><span>Feedback</span></a>
@@ -52,7 +62,7 @@
     </div>
     <div class="library-actions" role="group" aria-label="Add to your library">
       <button id="new-story" class="primary new-story-button"><span aria-hidden="true">+</span> Add a story</button>
-      <button id="create-folder" class="library-action">New Shelf</button>
+      <button id="create-folder" class="library-action">New shelf</button>
     </div>
   </aside>
 
@@ -60,25 +70,24 @@
     <section id="beta-recording-mount" aria-label="Beta recording choices" hidden></section>
     <section id="account-welcome" class="account-welcome" aria-label="Your private account" hidden></section>
     <section id="empty-workspace" class="empty-workspace" aria-labelledby="empty-heading">
-      <div class="draft-heading"><span class="draft-mark" aria-hidden="true">S.</span><h1 id="empty-heading">Add a story</h1></div>
+      <div class="draft-heading"><h1 id="empty-heading">Add a story</h1></div>
       <div class="draft-sources" role="group" aria-label="How to add a story">
-        <button id="draft-paste" class="quiet-control">Write or paste</button>
-        <button id="empty-new-story" class="quiet-control" aria-describedby="draft-formats">Upload a file</button>
-        <button id="empty-link-import" class="quiet-control" aria-controls="story-link-import" aria-expanded="false">Use a link</button>
+        <button id="empty-new-story" class="quiet-control" aria-describedby="draft-formats">Open file</button>
+        <button id="empty-link-import" class="quiet-control" aria-controls="story-link-import" aria-expanded="false">Add from link</button>
         <button id="draft-return" class="quiet-control" hidden>Return to reading</button>
       </div>
       <p id="draft-formats" class="visually-hidden">Choose a plain text file or an AO3 HTML download.</p>
       <section id="story-link-import" class="story-import draft-link-import" aria-labelledby="import-link-heading" hidden>
         <h3 id="import-link-heading">Use a story link</h3>
         <label for="story-url">Story link</label><input id="story-url" type="url" maxlength="2048" placeholder="Paste a story link" autocomplete="off" spellcheck="false" aria-describedby="url-import-help">
-        <div class="import-button-row"><button id="import-url" class="primary">Check link</button></div>
-        <p id="url-import-help" class="note">SatinLore fetches public AO3 links when available. Other links stay in this browser.</p><a id="open-source-link" class="source-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Open story source ↗</a><button id="paste-source-trigger" class="quiet-control" hidden>Use your own or authorised text</button><p id="url-import-status" class="note" role="status" aria-live="polite"></p>
+        <div class="import-button-row"><button id="import-url" class="primary">Open story</button></div>
+        <p id="url-import-help" class="note">Paste a public AO3 link for SatinLore to open. For other sites, copy and paste the story instead.</p><a id="open-source-link" class="source-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Open story source ↗</a><button id="paste-source-trigger" class="quiet-control" hidden>Paste story text</button><p id="url-import-status" class="note" role="status" aria-live="polite"></p>
       </section>
-      <label class="visually-hidden" for="draft-title">Story title</label><input id="draft-title" class="draft-title" type="text" maxlength="120" placeholder="Untitled story" autocomplete="off">
-      <label class="visually-hidden" for="draft-story">Write or paste your story</label><textarea id="draft-story" class="draft-story" maxlength="500000" rows="10" placeholder="Write or paste your story here…" aria-describedby="draft-help"></textarea>
+      <label class="visually-hidden" for="draft-title">Story title</label><input id="draft-title" class="draft-title" type="text" maxlength="120" placeholder="Story title (optional)" autocomplete="off">
+      <label class="visually-hidden" for="draft-story">Write or paste your story</label><textarea id="draft-story" autocomplete="off" class="draft-story" maxlength="500000" rows="10" placeholder="Write or paste your story here…" aria-describedby="draft-help"></textarea>
       <p id="draft-status" class="note" role="status" aria-live="polite"></p>
       <div class="draft-actions draft-actions-primary"><button id="open-draft" class="primary">Read story <span aria-hidden="true">→</span></button></div>
-      <p id="draft-help" class="note draft-help">Use text you have permission to read here. You can choose how to save the story after you open it.</p>
+      <p id="draft-help" class="note draft-help">Only add stories you have permission to use. You can save your story once it opens.</p>
       <div class="draft-actions">
         <button id="empty-setup" class="quiet-control empty-setup-button">Set up a toy <span aria-hidden="true">→</span></button>
         <button id="empty-practice" hidden class="quiet-control empty-setup-button">Try a practice story <span aria-hidden="true">→</span></button>
@@ -174,7 +183,7 @@
       <section id="story-settings" role="tabpanel" aria-labelledby="settings-story-tab" tabindex="0" hidden>
         <h3>Current story</h3>
         <dl class="story-statistics"><div><dt>Words</dt><dd id="story-word-count">—</dd></div><div><dt>Progress</dt><dd id="story-progress">—</dd></div></dl>
-        <div id="story-actions" class="story-actions" hidden><label for="story-folder">Shelf</label><select id="story-folder"><option value="">Unfiled</option></select><p id="library-save-status" class="note" role="status" aria-live="polite">Session only</p><div class="story-action-buttons"><button id="save-story" class="quiet-control">Save on this browser</button><button id="session-only" class="quiet-control">Session only</button><button id="rename-story" class="quiet-control">Story settings</button><button id="edit-story-text" class="quiet-control">Edit text as a copy</button><button id="delete-story" class="quiet-control">Delete story</button></div></div>
+        <div id="story-actions" class="story-actions" hidden><label for="story-folder">Shelf</label><select id="story-folder"><option value="">Unfiled</option></select><p id="library-save-status" class="note" role="status" aria-live="polite">Session only</p><div class="story-action-buttons"><button id="save-story" class="quiet-control">Save on this browser</button><button id="session-only" class="quiet-control">Remove saved copy</button><button id="rename-story" class="quiet-control">Story settings</button><button id="edit-story-text" class="quiet-control">Edit text as a copy</button><button id="delete-story" class="quiet-control">Delete story</button></div></div>
         <details id="review-settings" class="review-settings">
           <summary>Adjust story sections <span class="optional-tag">Optional</span></summary>
           <div class="review-content"><p class="note">Keep the suggestions, or change a section to suit you.</p>
@@ -265,13 +274,13 @@
   <dialog id="app-settings-dialog" class="app-settings-dialog" aria-labelledby="app-settings-heading">
     <div class="dialog-heading"><div><p class="eyebrow">SATINLORE</p><h2 id="app-settings-heading">Settings</h2></div><button id="close-app-settings" class="icon-button" aria-label="Close settings">×</button></div>
     <section class="app-settings-section"><h3>Appearance</h3><label for="reading-appearance">Colour theme</label><select id="reading-appearance"><option value="system">Use device setting</option><option value="light">Satin Editorial · light</option><option value="dark">Midnight Ink · dark</option></select><p id="appearance-note" class="note" role="status" aria-live="polite"></p></section>
-    <section class="app-settings-section"><h3>Device preferences</h3><p class="note">Set your default intensity, quiet scenes and rhythms. Preview the first-time questions whenever you like.</p><div class="experience-settings-actions"><button id="open-experience" type="button" class="quiet-control">Edit device preferences</button><button id="preview-experience" type="button" class="quiet-control">Preview onboarding</button></div></section>
-    <section class="app-settings-section"><h3>Account &amp; storage</h3><p id="account-storage-description">Save toy presets to your account. Stories can be kept for this visit or saved on this browser.</p><div id="account-settings-mount" class="account-data-controls"></div><button id="open-account-welcome" class="quiet-control">Open account setup</button></section>
+    <section class="app-settings-section"><h3>Device preferences</h3><p class="note">Choose the intensity and rhythm for your toy.</p><div class="experience-settings-actions"><button id="open-experience" type="button" class="quiet-control">Edit device preferences</button><button id="preview-experience" type="button" class="quiet-control">Preview setup</button></div></section>
+    <section class="app-settings-section"><h3>Account &amp; storage</h3><p id="account-storage-description">Save toy presets to your account. Stories can be kept for this visit or saved on this browser.</p><button id="open-account-welcome" class="quiet-control">Open account setup</button><div id="account-settings-mount" class="account-data-controls"></div></section>
     <div class="library-footer">
       <details class="library-tools"><summary>Import &amp; backup</summary><div class="library-transfer-actions"><button id="export-story" disabled>Back up current story</button><button id="export-library" disabled>Back up browser library</button><button id="import-backup-trigger" aria-controls="import-backup">Restore a backup</button><input id="import-backup" type="file" accept=".json,application/json" aria-label="Choose a SatinLore backup" hidden></div><p class="note">The browser library backup includes saved and session-only stories in this tab. Back up account stories individually. Keep backups private because they contain story text. Restored copies open for this visit under Unfiled.</p><p id="library-transfer-status" class="note" role="status" aria-live="polite"></p></details>
       <details class="about-preview" id="about-reader"><summary>About SatinLore</summary><p id="about-reader-copy" class="note">Connect through Lovense Remote. Available movements depend on your toy and connection.</p><a href="/device-check" target="_blank" rel="noopener" hidden>Local device connection check <span aria-hidden="true">↗</span></a></details>
       <nav id="reader-support-links" class="library-resource-links" aria-label="Help and support"><a href="/help" target="_blank" rel="noopener">Help <span aria-hidden="true">↗</span></a><a href="/support" target="_blank" rel="noopener">Send feedback <span aria-hidden="true">↗</span></a></nav>
-      <button id="delete-all" class="quiet-button" disabled>Delete local stories</button>
+      <button id="delete-all" class="quiet-button" disabled>Delete stories on this browser</button>
     </div>
     <div class="dialog-actions"><button id="app-settings-close" type="button" class="primary">Close</button></div>
   </dialog>
@@ -283,25 +292,25 @@
       <div id="experience-questions" class="experience-questions">
         <label for="experience-quiet">What should happen in quiet passages?</label><select id="experience-quiet"><option value="off">Keep the toy off</option><option value="continuous">Keep it moving gently</option><option value="edging">Light pulses with breaks</option></select>
         <p id="experience-quiet-help" class="note" hidden>A connected toy uses a light, steady level during quiet passages.</p>
-        <label for="experience-edging">Do you like edging?</label><select id="experience-edging"><option value="no">No, keep building</option><option value="yes">Yes, build and ease</option></select>
+        <label for="experience-edging">How should the intensity build?</label><select id="experience-edging"><option value="no">Keep building</option><option value="yes">Build and ease off</option></select>
         <p id="experience-edging-help" class="note" hidden>Nocturne can identify when a scene builds, eases off and builds again.</p>
         <label for="experience-maximum">How strong should it get? <output id="experience-maximum-value" for="experience-maximum">10</output> / 20</label><input id="experience-maximum" type="range" min="1" max="20" value="10" aria-describedby="experience-maximum-help"><p id="experience-maximum-help" class="note">This sets your highest level. A connected toy may start with a lower limit until you’ve tested it.</p>
         <label for="experience-rhythm">Which rhythm do you like?</label><select id="experience-rhythm"><option value="scene">Follow the scene</option><option value="steady">Steady</option><option value="gentle">Gentle waves</option><option value="dynamic">More variation</option></select>
-        <p id="experience-next" class="note" hidden>Next, pair your toy.</p>
+        <p id="experience-next" class="note" hidden>You can skip this step and read without a toy.</p>
       </div>
       <p id="experience-status" class="note" role="status" aria-live="polite"></p>
       <div class="dialog-actions"><button id="experience-stop" type="button" class="stop" hidden>Stop</button><button id="experience-reset" type="button" class="quiet-control" hidden>Reset to defaults</button><button id="experience-later" type="button" class="quiet-control">Not now</button><button id="experience-save" type="submit" class="primary">Save and continue</button></div>
     </form>
   </dialog>
   <dialog id="public-account-dialog" class="story-dialog public-account-dialog" aria-labelledby="public-account-heading">
-    <div class="dialog-heading"><h2 id="public-account-heading">Sign in to SatinLore</h2><button id="public-account-close" type="button" class="icon-button" aria-label="Close account">×</button></div>
-    <p id="public-account-intro" class="note">Sign in with your email and password. You can read without an account.</p>
+    <div class="dialog-heading"><h2 id="public-account-heading" tabindex="-1">Sign in to SatinLore</h2><button id="public-account-close" type="button" class="icon-button" aria-label="Close account">×</button></div>
+    <p id="public-account-intro" class="note">Sign in to open your saved stories.</p>
     <form id="public-login-form">
       <label for="public-email">Email address</label><input id="public-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
-      <label for="public-password">Password</label><input id="public-password" name="password" type="password" autocomplete="current-password" maxlength="256" aria-describedby="public-account-status" required>
+      <label for="public-password">Password</label><input id="public-password" name="password" type="password" autocomplete="current-password" aria-describedby="public-account-status" required>
       <label class="public-account-check"><input id="public-remember" type="checkbox"> Keep me signed in for 30 days</label>
       <div class="dialog-actions"><button id="public-login" type="submit" class="primary">Sign in</button></div>
-      <div class="public-account-links"><a id="public-show-register" href="/signup" target="_blank" rel="noopener" class="quiet-control">Create an account</a><button id="public-show-forgot" type="button" class="quiet-control">Forgot password?</button></div>
+      <div class="public-account-links"><a id="public-show-register" href="/signup" target="_blank" rel="noopener" class="quiet-control">Create an account</a><button id="public-show-forgot" type="button" class="quiet-control">Forgot your password?</button></div>
     </form>
     <form id="public-forgot-form" hidden>
       <label for="public-forgot-email">Email address</label><input id="public-forgot-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
@@ -310,10 +319,10 @@
     </form>
     <form id="public-reset-form" hidden>
       <label for="public-reset-code">Six-digit code</label><input id="public-reset-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="32" aria-describedby="public-account-status" title="Enter the six digits from your email." required>
-      <label for="public-reset-password">New password</label><input id="public-reset-password" name="password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="public-reset-password-help" required>
-      <p id="public-reset-password-help" class="note">Use 15 to 128 characters.</p>
+      <label for="public-reset-password">New password</label><input id="public-reset-password" name="password" type="password" autocomplete="new-password" aria-describedby="public-reset-password-help" required>
+      <p id="public-reset-password-help" class="note">Use at least 15 characters.</p>
       <label for="public-reset-confirm-password">Confirm new password</label>
-      <input id="public-reset-confirm-password" name="confirm-password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="public-reset-match-error" required>
+      <input id="public-reset-confirm-password" name="confirm-password" type="password" autocomplete="new-password" aria-describedby="public-reset-match-error" required>
       <p id="public-reset-match-error" class="note" role="status" data-error hidden></p>
       <button id="public-reset-show-password" class="quiet-control" type="button" aria-controls="public-reset-password public-reset-confirm-password" aria-pressed="false" hidden>Show new passwords</button>
       <div class="dialog-actions"><button id="public-reset" type="submit" class="primary">Reset password</button></div>
@@ -327,9 +336,9 @@
       <button id="public-sign-out" type="button" class="quiet-control">Sign out</button>
     </div>
     <form id="public-change-password-form" hidden>
-      <label for="public-current-password">Current password</label><input id="public-current-password" name="current-password" type="password" autocomplete="current-password" maxlength="256" required>
-      <label for="public-new-password">New password</label><input id="public-new-password" name="new-password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="public-new-password-help" required>
-      <p id="public-new-password-help" class="note">Use 15 to 128 characters.</p>
+      <label for="public-current-password">Current password</label><input id="public-current-password" name="current-password" type="password" autocomplete="current-password" required>
+      <label for="public-new-password">New password</label><input id="public-new-password" name="new-password" type="password" autocomplete="new-password" aria-describedby="public-new-password-help" required>
+      <p id="public-new-password-help" class="note">Use at least 15 characters.</p>
       <div class="dialog-actions"><button id="public-change-password-back" type="button" class="quiet-control">Back to account</button><button id="public-change-password" type="submit" class="primary">Change password</button></div>
     </form>
     <p id="public-account-status" class="note" role="status" aria-live="polite"></p>
@@ -347,17 +356,17 @@
     <div class="dialog-heading"><div><h2 id="new-story-heading">Import a story</h2></div><button id="cancel-import" class="icon-button" aria-label="Close new story">×</button></div>
     <p class="note">Choose a TXT file or an AO3 HTML download. You can also paste your own or authorised text below.</p>
     <label for="file">Story file</label><input id="file" type="file" accept=".txt,.html,.htm,text/plain,text/html">
-    <div class="file-divider"><span>or write or paste text</span></div>
+    <div class="file-divider"><span>or paste your story</span></div>
     <label for="story-title-input">Story title</label><input id="story-title-input" type="text" maxlength="120" placeholder="Untitled story" autocomplete="off">
-    <label for="source">Story text</label><textarea id="source" rows="8" maxlength="500000" placeholder="Your story begins here…" aria-describedby="import-help"></textarea>
+    <label for="source">Story text</label><textarea id="source" autocomplete="off" rows="8" maxlength="500000" placeholder="Your story begins here…" aria-describedby="import-help"></textarea>
     <p id="import-help" class="note">Up to 500 KB. A blank line starts a new paragraph.</p>
-    <p id="import-status" class="note" role="status" aria-live="polite"></p><p class="privacy-note">Open for this visit. Save on this browser whenever you want to keep it.</p>
+    <p id="import-status" class="note" role="status" aria-live="polite"></p><p class="privacy-note">You can save the story after you open it.</p>
     <div class="dialog-actions"><button id="import-stop" class="stop">Stop</button><button id="load" class="primary">Open story <span aria-hidden="true">→</span></button></div>
   </dialog>
   <dialog id="edit-story-dialog" class="story-dialog" aria-labelledby="edit-story-heading">
     <div class="dialog-heading"><h2 id="edit-story-heading">Edit text as a copy</h2><button id="edit-story-close" class="icon-button" aria-label="Close text editor">×</button></div>
     <p id="edit-story-help" class="note">Your original and its reading settings stay intact. The edited copy opens paused and has its own analysis and save options.</p>
-    <label for="edit-story-source">Story text</label><textarea id="edit-story-source" rows="10" maxlength="500000" aria-describedby="edit-story-help"></textarea>
+    <label for="edit-story-source">Story text</label><textarea id="edit-story-source" autocomplete="off" rows="10" maxlength="500000" aria-describedby="edit-story-help"></textarea>
     <p id="edit-story-status" class="note" role="status" aria-live="polite"></p>
     <div class="dialog-actions"><button id="edit-story-stop" class="stop">Stop</button><button id="edit-story-cancel" type="button">Cancel</button><button id="edit-story-open" class="primary">Open edited copy</button></div>
   </dialog>
@@ -365,7 +374,7 @@
     <div class="dialog-heading"><h2 id="story-details-heading">Story settings</h2><button id="story-details-close" type="button" class="icon-button" aria-label="Close story settings">×</button></div>
     <form id="story-details-form">
       <label for="story-details-title">Story title</label><input id="story-details-title" type="text" maxlength="120" required autocomplete="off">
-      <label for="story-details-description">Description <span class="optional-tag">Optional</span></label><textarea id="story-details-description" rows="5" maxlength="1000"></textarea>
+      <label for="story-details-description">Description <span class="optional-tag">Optional</span></label><textarea id="story-details-description" autocomplete="off" rows="5" maxlength="1000"></textarea>
       <label for="story-details-shelf">Shelf</label><select id="story-details-shelf"><option value="">Unfiled</option></select>
       <p id="story-details-status" class="note" role="status"></p>
       <div class="dialog-actions"><button id="story-details-stop" type="button" class="stop">Stop</button><button id="story-details-cancel" type="button">Cancel</button><button id="story-details-save" type="submit" class="primary">Save settings</button></div>
