@@ -40,9 +40,9 @@ export function mountExperienceDialog({document, openDialog, closeDialog, save, 
     updateHelp();
   }
 
-  function open({values, account = false, initial = false, preview = false, continuation = null, opener, canStop = false}) {
+  function open({values, account = false, initial = false, preview = false, continuation = null, onDefer, opener, canStop = false}) {
     if (visit) return false;
-    visit = {initial, preview, continuation, reset: false};
+    visit = {initial, preview, continuation, onDefer, reset: false};
     const onboarding = initial || preview;
     fill(values);
     node("heading").textContent = onboarding ? "How should your toy feel?" : "Device preferences";
@@ -72,7 +72,10 @@ export function mountExperienceDialog({document, openDialog, closeDialog, save, 
     fill(DEFAULT_EXPERIENCE);
     node("status").textContent = "Save preferences to apply the defaults.";
   });
-  node("later").addEventListener("click", () => close({proceed: true}));
+  node("later").addEventListener("click", () => {
+    visit?.onDefer?.();
+    close({proceed: true});
+  });
   node("close").addEventListener("click", () => close({proceed: true}));
   dialog.addEventListener("cancel", event => {
     event.preventDefault();
