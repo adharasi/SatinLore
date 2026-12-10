@@ -360,9 +360,13 @@ export class SatinLoreCommerce {
     let {status} = orderSummary(row, now);
     if (row.renewal_state !== "active" && status !== "requires-review") status = row.renewal_state;
     else if (row.settled_at !== null) status = paidThrough > now ? "active" : "past-due";
+    const resumeSession = internal && status === "pending" && row.provider === "stripe" &&
+      this.row(`SELECT session_id FROM commerce_checkout_closures WHERE order_id=? AND closed_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM commerce_account_closures WHERE subject=?)`, row.id, row.subject);
     return {id: row.id, status, planId: row.plan, rebillAmountMinor: row.rebill_amount, currency: row.currency,
       paidThrough, renews: row.settled_at !== null && row.renewal_state === "active",
-      ...(internal ? {provider: row.provider, providerSaleId: row.sale_id} : {})};
+      ...(internal ? {provider: row.provider, providerSaleId: row.sale_id} : {}),
+      ...(resumeSession?.session_id ? {resumeSessionId: resumeSession.session_id} : {})};
   }
 
   findSubscription(subject, now, internal = false) {

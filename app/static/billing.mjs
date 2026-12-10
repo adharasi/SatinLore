@@ -8,6 +8,7 @@ const checkPrice = node("check-price");
 const checkout = node("checkout");
 const quoteStatus = node("quote-status");
 const refresh = node("refresh-usage");
+const resumeCheckout = node("resume-checkout");
 const cancel = node("show-cancel-subscription");
 const confirmCancel = node("cancel-subscription");
 const backCancel = node("back-cancel-subscription");
@@ -171,7 +172,8 @@ async function readOrder() {
       refunded: "This payment was refunded.",
       "charged-back": "This payment was reversed.",
       "partially-refunded": "This payment was partly refunded.",
-      pending: "Waiting for payment confirmation. Refresh usage to check again.",
+      pending: url.searchParams.get("cancelled") === "1" ? "You left checkout. Payment hasn’t been confirmed." :
+        "Waiting for payment confirmation. Refresh usage to check again.",
     };
     result.textContent = descriptions[saved.status] ?? "This order is closed. Contact support if you were charged.";
   } catch {
@@ -181,16 +183,18 @@ async function readOrder() {
 
 function renderSubscription(value) {
   const priorId = subscription?.id;
+  if (priorId !== value?.id || subscription?.canResumeCheckout !== value?.canResumeCheckout) subscriptionMessage.textContent = "";
   subscription = value;
+  resumeCheckout.hidden = value?.canResumeCheckout !== true;
   const state = node("subscription-status"), details = node("subscription-details");
   const paidThrough = displayDate(value?.paidThrough);
   const renews = value?.renews === true;
   const labels = {
     active: "Active",
-    pending: "Waiting for payment confirmation",
+    pending: value?.canResumeCheckout ? "Monthly checkout started" : "Waiting for payment confirmation",
     "past-due": "Payment past due",
     canceled: "Renewal canceled",
-    cancelled: "Renewal canceled",
+    cancelled: paidThrough ? "Renewal canceled" : "Checkout closed",
     expired: "Ended",
     refunded: "Payment refunded",
     "charged-back": "Payment reversed",
@@ -218,8 +222,10 @@ function providerUrl(value, purpose) {
   const target = typeof value === "string" && value.length <= 4096 ? URL.parse(value) : null;
   if (target && !target.username && !target.password) {
     // Stripe Checkout includes an opaque session fragment in the hosted URL.
-    if (purpose === "checkout" && target.origin === "https://checkout.stripe.com" &&
-        /^\/[cg]\/pay\/cs_(?:test|live)_[A-Za-z0-9_]+$/.test(target.pathname) && !target.search) return target.href;
+    if ((purpose === "checkout" || purpose === "resume") && target.origin === "https://checkout.stripe.com" && !target.search) {
+      const checkoutMode = /^\/[cg]\/pay\/cs_(test|live)_[A-Za-z0-9_]+$/.exec(target.pathname)?.[1];
+      if (checkoutMode && (purpose === "checkout" || checkoutMode === "test")) return target.href;
+    }
     if (purpose === "cancellation" && target.origin === "https://billing.stripe.com" && !target.hash) {
       if (target.pathname === "/p/session" || target.pathname === "/p/session/flow") {
         const secret = target.searchParams.get("secret");
@@ -228,7 +234,7 @@ function providerUrl(value, purpose) {
     }
     // Existing staged Verotel records can still open their own hosted pages.
     const legacyPath = purpose === "checkout" ? "/startorder" : "/cancel-subscription";
-    if (target.origin === "https://secure.verotel.com" && target.pathname === legacyPath && !target.hash) return target.href;
+    if (purpose !== "resume" && target.origin === "https://secure.verotel.com" && target.pathname === legacyPath && !target.hash) return target.href;
   }
   throw new Error("The payment page could not be opened. Please try again.");
 }
@@ -288,6 +294,24 @@ checkout.addEventListener("click", async () => {
   }
 });
 
+resumeCheckout.addEventListener("click", async () => {
+  if (subscription?.canResumeCheckout !== true || resumeCheckout.disabled) return;
+  const id = subscription.id;
+  resumeCheckout.disabled = true;
+  subscriptionMessage.textContent = "Opening your checkout…";
+  try {
+    const {checkoutUrl} = await api("/api/billing/resume-checkout", {id});
+    if (subscription?.id === id && !resumeCheckout.hidden) {
+      window.location.assign(providerUrl(checkoutUrl, "resume"));
+      return;
+    }
+  } catch (error) {
+    if (error.status === 404 || error.status === 409) await refreshAccount();
+    if (subscription?.id === id && !resumeCheckout.hidden) subscriptionMessage.textContent = error.message;
+  }
+  resumeCheckout.disabled = false;
+});
+
 cancel.addEventListener("click", () => {
   cancelPanel.hidden = false;
   cancel.hidden = true;
@@ -329,6 +353,8 @@ async function refreshAccount() {
 refresh.addEventListener("click", refreshAccount);
 window.addEventListener("pageshow", event => {
   if (event.persisted && signedIn) {
+    resumeCheckout.disabled = false;
+    subscriptionMessage.textContent = "";
     confirmCancel.disabled = backCancel.disabled = false;
     void refreshAccount();
   }

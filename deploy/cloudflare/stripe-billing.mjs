@@ -126,6 +126,18 @@ export async function stripeCheckout(checkout, plan, env, fetcher = fetch) {
   return hostedUrl(session.url, session.id);
 }
 
+export async function stripePendingCheckout(subscription, env, fetcher = fetch) {
+  const id = subscription.resumeSessionId;
+  if (env.STRIPE_MODE !== "test" || !/^cs_test_[A-Za-z0-9_]+$/u.test(id)) throw new Error("Invalid sandbox session");
+  const session = await stripeRequest(env, `checkout/sessions/${id}`, null, fetcher);
+  if (session.object !== "checkout.session" || session.id !== id || session.client_reference_id !== subscription.id ||
+      session.mode !== "subscription" || session.amount_total !== subscription.rebillAmountMinor ||
+      session.currency !== subscription.currency.toLowerCase()) return null;
+  if (session.status === "expired") return {status: "expired"};
+  if (session.status !== "open" || !Number.isSafeInteger(session.expires_at) || session.expires_at * 1000 <= Date.now()) return null;
+  return {status: "open", url: hostedUrl(session.url, id)};
+}
+
 const debtOrder = metadata => metadata?.[SOURCE_METADATA] === "v1" && orderId.test(metadata[ORDER_METADATA]) ? metadata[ORDER_METADATA] : null;
 
 async function ownedSubscription(id, order, env, fetcher) {

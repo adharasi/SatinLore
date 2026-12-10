@@ -4,15 +4,16 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { appPath } from "../app/static/access.mjs";
 
-async function guestBilling({preview = false, search = ""} = {}) {
+async function billingPage({preview = false, search = "", request = () => Response.json({authenticated: false})} = {}) {
   const billing = (await readFile(new URL("../app/static/billing.mjs", import.meta.url), "utf8"))
     .replace(/^import .+;$/gm, "");
   const nodes = new Map();
   const calls = [];
+  const destinations = [];
   const document = {
     querySelector: selector => preview && selector === 'meta[name="satinlore-base-path"]' ? {content: "/beta"} : null,
     getElementById(id) {
-      if (!nodes.has(id)) nodes.set(id, { addEventListener() {} });
+      if (!nodes.has(id)) nodes.set(id, {querySelector: () => null, addEventListener(name, callback) { this[name] = callback; }});
       return nodes.get(id);
     },
   };
@@ -21,24 +22,27 @@ async function guestBilling({preview = false, search = ""} = {}) {
     URLSearchParams,
     AbortSignal,
     document,
-    window: { location: { href: `https://app.satinlore.com${preview ? "/beta" : ""}/billing${search}` }, addEventListener() {} },
+    window: { location: { href: `https://app.satinlore.com${preview ? "/beta" : ""}/billing${search}`,
+      assign: target => destinations.push(target) }, addEventListener() {} },
     appPath: path => appPath(path, document),
     appFetch: async (path, options) => {
       calls.push({path: appPath(path, document), options});
-      return {ok: true, json: async () => ({authenticated: false})};
+      return request(path, options);
     },
   };
   const providerUrl = await runInNewContext(`(async () => {${billing}\nreturn providerUrl;})()`, context);
-  return {nodes, calls, providerUrl};
+  return {nodes, calls, destinations, providerUrl};
 }
 
 test("billing opens only matching hosted payment pages and preserves Stripe Checkout's session fragment", async () => {
-  const {providerUrl} = await guestBilling();
+  const {providerUrl} = await billingPage();
   const portal = "https://billing.stripe.com/p/session?secret=test_FixtureAb1";
   for (const section of ["c", "g"]) {
     for (const mode of ["test", "live"]) {
       const url = `https://checkout.stripe.com/${section}/pay/cs_${mode}_FixtureAb1#fixture%2Fpayload%3D`;
       assert.equal(providerUrl(url, "checkout"), url);
+      if (mode === "test") assert.equal(providerUrl(url, "resume"), url);
+      else assert.throws(() => providerUrl(url, "resume"), /payment page could not be opened/);
       assert.throws(() => providerUrl(url, "cancellation"), /payment page could not be opened/);
     }
   }
@@ -63,7 +67,7 @@ test("billing opens only matching hosted payment pages and preserves Stripe Chec
 });
 
 test("Stripe portal flow links require one session secret", async () => {
-  const {providerUrl} = await guestBilling();
+  const {providerUrl} = await billingPage();
   const base = "https://billing.stripe.com/p/session/flow";
   const url = base + "?secret=test_FixtureAb1";
   assert.equal(providerUrl(url, "cancellation"), url);
@@ -76,11 +80,65 @@ test("Stripe portal flow links require one session secret", async () => {
 
 test("beta billing keeps access, signup and order sign-in paths under beta", async () => {
   const order = "00000000-0000-4000-8000-000000000001";
-  const {nodes, calls, providerUrl} = await guestBilling({preview: true, search: `?ref=BETA1&order=${order}`});
+  const {nodes, calls, providerUrl} = await billingPage({preview: true, search: `?ref=BETA1&order=${order}`});
   assert.deepEqual(calls.map(value => value.path), ["/beta/api/access"]);
   assert.equal(calls[0].options.credentials, "same-origin");
   assert.equal(nodes.get("billing-sign-in-link").href, `/beta/login?next=billing&ref=BETA1&order=${order}`);
   assert.equal(nodes.get("billing-sign-up-link").href, "/beta/signup?next=billing&ref=BETA1");
   const checkout = "https://checkout.stripe.com/g/pay/cs_test_FixtureAb1#fixture%2Fpayload";
   assert.equal(providerUrl(checkout, "checkout"), checkout);
+});
+
+async function pendingCheckoutPage(resume) {
+  const id = "00000000-0000-4000-8000-000000000001";
+  let subscription = {id, provider: "stripe", status: "pending", canResumeCheckout: true};
+  const page = await billingPage({preview: true, request(path) {
+    switch (path) {
+      case "/api/access": return Response.json({authenticated: true});
+      case "/api/account/usage": return Response.json({enabled: false});
+      case "/api/billing/subscription": return Response.json({subscription});
+      case "/api/billing/plans": return Response.json({plans: [], provider: "stripe"});
+      case "/api/billing/resume-checkout": return resume();
+      default: throw new Error(`Unexpected request ${path}`);
+    }
+  }});
+  return {...page, id, async setSubscription(value) {
+    subscription = value;
+    await page.nodes.get("refresh-usage").click();
+  }};
+}
+
+test("a reader can continue the same pending monthly checkout after returning to beta billing", async () => {
+  const response = Promise.withResolvers();
+  const {nodes, calls, destinations, id} = await pendingCheckoutPage(() => response.promise);
+  const button = nodes.get("resume-checkout");
+  assert.equal(button.hidden, false);
+  const opening = button.click();
+  assert.equal(button.disabled, true);
+  await button.click();
+  const submits = calls.filter(call => call.options.method === "POST");
+  assert.deepEqual(submits.map(call => call.path), ["/beta/api/billing/resume-checkout"]);
+  assert.deepEqual(JSON.parse(submits[0].options.body), {id});
+  const checkoutUrl = "https://checkout.stripe.com/g/pay/cs_test_Existing#fixture%2Fpayload";
+  response.resolve(Response.json({checkoutUrl}));
+  await opening;
+  assert.deepEqual(destinations, [checkoutUrl]);
+});
+
+test("resume errors preserve the page and the action disappears after payment is confirmed", async () => {
+  let attempts = 0;
+  const {nodes, destinations, id, setSubscription} = await pendingCheckoutPage(() => {
+    attempts++;
+    return Response.json({checkoutUrl: "https://secure.verotel.com/startorder?referenceID=123"});
+  });
+  const button = nodes.get("resume-checkout");
+  await button.click();
+  assert.deepEqual(destinations, []);
+  assert.match(nodes.get("subscription-message").textContent, /payment page could not be opened/);
+  assert.equal(button.disabled, false);
+  await setSubscription({id, status: "active", renews: true, currency: "USD", rebillAmountMinor: 999});
+  assert.equal(button.hidden, true);
+  assert.equal(nodes.get("subscription-message").textContent, "");
+  await button.click();
+  assert.equal(attempts, 1);
 });

@@ -20,7 +20,7 @@ const APP_PATHS = new Set([
   "/billing", "/billing.html", "/device-bridge", "/device-bridge.html",
   "/api/access", "/api/health", "/api/feedback", "/api/my-data", "/api/my-data/delete", "/api/story-import",
   "/api/scene-analysis", "/api/lovense/status", "/api/lovense/session", LAUNCH_USAGE_PATH, ...ACCOUNT_ROUTES,
-  ...["plans", "quote", "checkout", "order", "subscription", "cancel-subscription"].map(path => `${BILLING_API}/${path}`),
+  ...["plans", "quote", "checkout", "order", "subscription", "cancel-subscription", "resume-checkout"].map(path => `${BILLING_API}/${path}`),
 ]);
 
 function delegateRequest(request, url, path, { webhook = false } = {}) {
