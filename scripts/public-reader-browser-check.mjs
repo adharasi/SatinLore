@@ -9,7 +9,7 @@ const mime = {html: "text/html", js: "text/javascript", mjs: "text/javascript", 
 const browser = await chromium.launch({headless: true,
   ...(process.env.SATINLORE_CHROMIUM_EXECUTABLE_PATH ? {executablePath: process.env.SATINLORE_CHROMIUM_EXECUTABLE_PATH} : {}),
 });
-const email = "reader@example.test", code = "123456", challenge = "a".repeat(64);
+const email = "reader@example.test", code = "012345", challenge = "a".repeat(64);
 const password = "river lantern paper clock", replacementPassword = "mint rooftop window tile";
 const signedIn = {authenticated: true, expiresAt: Date.now() + 600_000}, guest = {authenticated: false, expiresAt: null};
 const sessionCookie = "__Host-satinlore-reader=fixture; Path=/; Secure; HttpOnly; SameSite=Lax";
@@ -163,6 +163,82 @@ async function checkPasswordButtons() {
   await context.close();
 }
 
+async function fillRegistration(signup, address) {
+  await signup.locator("#public-register-email").fill(address);
+  await signup.locator("#public-register-password").fill(password);
+  await signup.getByLabel("Confirm password", {exact: true}).fill(password);
+  await expect(signup.getByRole("link", {name: "Terms of Service"})).toHaveAttribute("href", "https://satinlore.com/terms");
+  await expect(signup.getByRole("link", {name: "Privacy Policy", exact: true})).toHaveAttribute("href", "https://satinlore.com/privacy");
+  await expect(signup.locator("#public-terms")).not.toBeChecked();
+  await signup.locator("#public-adult").check();
+  await signup.locator("#public-terms").check();
+  await signup.locator("#public-register").click();
+}
+
+async function checkCodeCorrection(page, field, submit) {
+  await field.fill("000000");
+  await submit.click();
+  await expect(page.locator("#public-account-status")).toContainText("didn’t match");
+  await expect(field).toBeFocused();
+  assert.deepEqual(await field.evaluate(input => [input.selectionStart, input.selectionEnd]), [0, 6]);
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {origin});
+  await field.fill("");
+  await page.evaluate(() => navigator.clipboard.writeText("0123456"));
+  await field.press("Control+v");
+  await expect(field).not.toHaveValue(/^[0-9]{6}$/u);
+  await field.fill("");
+  await page.evaluate(() => navigator.clipboard.writeText("012 345"));
+  await field.press("Control+v");
+  await expect(field).toHaveValue(code);
+}
+
+async function checkExpiredResends() {
+  const {context, page} = await browserPage(375);
+  let limited = true;
+  await page.route("**/api/auth/resend", route => limited
+    ? route.fulfill({status: 429, headers: {"Retry-After": "10"}, json: {error: "Wait before requesting another code."}})
+    : route.fulfill({status: 401, json: {error: "This code is incorrect, expired, or already used."}}));
+  try {
+    await page.clock.install();
+    await page.goto(origin + "/signup");
+    const typo = "reader@exmaple.test";
+    await fillRegistration(page, typo);
+    const codeInput = page.locator("#public-code"), resend = page.locator("#public-resend-code");
+    await expect(codeInput).toBeFocused();
+    await page.clock.fastForward(61_000);
+    await resend.click();
+    await expect(page.locator("#public-account-status")).toContainText("Wait");
+    await expect(codeInput).toBeVisible();
+    await expect(resend).toBeDisabled();
+
+    limited = false;
+    await page.clock.fastForward(11_000);
+    await resend.click();
+    const emailInput = page.locator("#public-register-email");
+    await expect(emailInput).toBeFocused();
+    await expect(emailInput).toHaveValue(typo);
+    await expect(page.locator("#public-register-password")).toHaveValue("");
+    await fillRegistration(page, email);
+    await expect(page.locator("#public-account-intro")).toContainText(email);
+    await page.goto(origin + "/login");
+    await page.locator("#public-email").fill(typo);
+    await page.locator("#public-show-forgot").click();
+    await page.locator("#public-forgot").click();
+    await expect(page.locator("#public-reset-code")).toBeFocused();
+    await page.clock.fastForward(61_000);
+    await page.locator("#public-resend-reset").click();
+    const resetEmail = page.locator("#public-forgot-email");
+    await expect(resetEmail).toBeFocused();
+    await expect(resetEmail).toHaveValue(typo);
+    await resetEmail.fill(email);
+    await page.locator("#public-forgot").click();
+    await expect(page.locator("#public-account-intro")).toContainText(email);
+  } finally {
+    await context.close();
+  }
+}
+
 async function registerAndSignIn(page, {wrongFirst = false, remember = false, completeInSignup = false} = {}) {
   await expect(page.locator("#public-account-dialog")).toBeVisible();
   const readerUrl = page.url();
@@ -173,21 +249,9 @@ async function registerAndSignIn(page, {wrongFirst = false, remember = false, co
   await expect(signup.locator("#workspace-header, #draft-story, script[src$='/app.mjs']")).toHaveCount(0);
   const fits = await signup.locator("body").evaluate(body => body.scrollWidth <= document.documentElement.clientWidth);
   assert.equal(fits, true, "Standalone signup fits the browser viewport.");
-  await signup.locator("#public-register-email").fill(email);
-  await signup.locator("#public-register-password").fill(password);
-  await signup.getByLabel("Confirm password", {exact: true}).fill(password);
-  await expect(signup.getByRole("link", {name: "Terms of Service"})).toHaveAttribute("href", "https://satinlore.com/terms");
-  await expect(signup.getByRole("link", {name: "Privacy Policy", exact: true})).toHaveAttribute("href", "https://satinlore.com/privacy");
-  await expect(signup.locator("#public-terms")).not.toBeChecked();
-  await signup.locator("#public-adult").check();
-  await signup.locator("#public-terms").check();
-  await signup.locator("#public-register").click();
-  if (wrongFirst) {
-    await signup.locator("#public-code").fill("000000");
-    await signup.locator("#public-verify-code").click();
-    await expect(signup.locator("#public-account-status")).toContainText("didn’t match");
-  }
-  await signup.locator("#public-code").fill(code);
+  await fillRegistration(signup, email);
+  if (wrongFirst) await checkCodeCorrection(signup, signup.locator("#public-code"), signup.locator("#public-verify-code"));
+  else await signup.locator("#public-code").fill(code);
   await signup.locator("#public-verify-code").click();
   await expect(signup.locator("#public-account-status")).toContainText("Email verified");
   await expect(signup.locator("#public-email")).toHaveValue(email);
@@ -285,6 +349,7 @@ async function checkUnavailablePairing(page, requestedPaths) {
 
 try {
   await checkPasswordButtons();
+  await checkExpiredResends();
   await checkDeviceSetupDeferral();
   const desktop = await browserPage(1440), {page, posts} = desktop;
   await page.goto(origin);
@@ -357,14 +422,15 @@ try {
   await page.locator("#public-show-forgot").click();
   await page.locator("#public-forgot-email").fill(email);
   await page.locator("#public-forgot").click();
-  await page.locator("#public-reset-code").fill(code);
   await page.locator("#public-reset-password").fill(replacementPassword);
+  await checkCodeCorrection(page, page.locator("#public-reset-code"), page.locator("#public-reset"));
   await page.locator("#public-reset").click();
   await expect(page.locator("#public-account-status")).toContainText("Password changed");
   await expect(page.locator("#public-account")).toHaveAccessibleName("Sign in");
   await page.locator("#public-password").fill(password);
   await page.locator("#public-login").click();
   await expect(page.locator("#public-account-status")).toContainText("incorrect");
+  await expect(page.locator("#public-password")).toBeFocused();
   await page.locator("#public-account-close").click();
   await expect(page.locator("#story-title")).toHaveText("Synthetic browser story");
   await expect(page.locator("#nocturne-sign-in")).toBeVisible();

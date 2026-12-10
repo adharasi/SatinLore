@@ -1,6 +1,28 @@
 const unavailable = 'Account sign-in could not be reached. Try again.';
 const invalidPassword = 'Choose a password with 15 to 128 characters.';
 export const validCode = value => /^[0-9]{6}$/.test(value);
+export function prepareCodeEntry(field, status) {
+  field.addEventListener('input', () => {
+    if (field.ariaInvalid === 'true') {
+      field.ariaInvalid = 'false';
+      status.textContent = '';
+    }
+  });
+  field.addEventListener('paste', event => {
+    const pasted = event.clipboardData?.getData('text/plain')?.trim();
+    if (!pasted || !/^[0-9](?:[\s-]*[0-9]){5}$/u.test(pasted)) return;
+    event.preventDefault();
+    field.setRangeText(pasted.replace(/[\s-]/gu, ''), 0, field.value.length, 'end');
+    field.dispatchEvent(new Event('input', {bubbles: true}));
+  });
+}
+
+export function focusRejectedCode(field) {
+  field.ariaInvalid = 'true';
+  field.focus();
+  field.select();
+}
+
 export const validPassword = value => {
   if (typeof value !== 'string' || value.length > 256 || !value.isWellFormed()) return false;
   const normalized = value.normalize('NFC');
@@ -33,6 +55,7 @@ export async function requestAccount(action, data, request = fetch) {
   const value = await response.json();
   if (!response.ok || response.redirected) {
     const error = new Error(typeof value?.error === 'string' && value.error.length <= 250 ? value.error : unavailable);
+    error.status = response.status;
     error.retryAfter = Number(response.headers.get('Retry-After')) || 0;
     throw error;
   }
@@ -46,6 +69,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
   const email = node('public-email'), password = node('public-password'), remember = node('public-remember');
   const forgotEmail = node('public-forgot-email'), resetPassword = node('public-reset-password');
   const resetCode = node('public-reset-code');
+  prepareCodeEntry(resetCode, status);
   const changePasswordForm = node('public-change-password-form');
   const currentPassword = node('public-current-password'), newPassword = node('public-new-password');
   const trigger = node('public-account');
@@ -87,7 +111,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
   }
   function clearChallenge() {
     clearTimer(timer); timer = null; challenge = ''; challengeEmail = ''; canResend = true;
-    resetCode.value = '';
+    resetCode.value = ''; resetCode.ariaInvalid = 'false';
   }
   function clearForm() {
     clearChallenge(); view = 'login';
@@ -101,7 +125,8 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
     if (newPassword) newPassword.value = '';
   }
   function showView(name, inputEmail = '', message = '') {
-    password.value = ''; resetPassword.value = '';
+    password.value = '';
+    if (name !== 'reset' || view !== 'reset') resetPassword.value = '';
     if (name !== 'reset') {
       clearChallenge();
       views[name][1].value = inputEmail;
@@ -114,7 +139,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
     clearTimer(timer); canResend = false;
     timer = setTimer(() => { canResend = true; render(); }, Math.max(1, Math.min(seconds, 3600)) * 1000);
   }
-  async function perform(operation, apply) {
+  async function perform(operation, apply, onError) {
     if (busy) return;
     const currentVisit = visit;
     const current = () => currentVisit === visit;
@@ -126,13 +151,14 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
       if (current()) {
         status.textContent = Number.isFinite(error?.retryAfter) ? error.message : unavailable;
         if (error?.retryAfter > 0 && challenge) waitToResend(error.retryAfter);
+        onError?.(error);
       }
     } finally { busy = false; render(); }
   }
   function useChallenge(value, address) {
     if (typeof value?.challenge !== 'string' || !value.challenge || value.challenge.length > 512) throw new Error();
     challenge = value.challenge; challengeEmail = address;
-    resetCode.value = '';
+    resetCode.value = ''; resetCode.ariaInvalid = 'false';
     waitToResend(value.resendAfter || 60);
     showView('reset', '', 'If the email doesn’t arrive, check your spam folder or request another code after a minute.');
   }
@@ -152,6 +178,8 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
       if (!allowed) { status.textContent = 'You signed in, but your session could not be checked. Try again.'; return; }
       const continuation = dialog.open ? next : null;
       close(); await onSignedIn(continuation);
+    }, error => {
+      if (error?.status === 401) password.focus();
     });
   });
   submit('public-forgot-form', () => {
@@ -166,12 +194,16 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
       if (value?.reset !== true) throw new Error();
       showView('login', challengeEmail, 'Password changed. Sign in with your new password.');
       password.focus();
+    }, error => {
+      if (error?.status === 401) focusRejectedCode(resetCode);
     });
   });
   function resendCode() {
     if (!challenge || !canResend) return;
     const address = challengeEmail;
-    return perform(() => request('resend', {challenge, email: address}), value => useChallenge(value, address));
+    return perform(() => request('resend', {challenge, email: address}), value => useChallenge(value, address), error => {
+      if (error?.status === 401) showView('forgot', address, 'Request a fresh reset code for this email address.');
+    });
   }
   click('public-show-forgot', () => showView('forgot', email.value));
   click('public-forgot-back', () => showView('login', forgotEmail.value));
