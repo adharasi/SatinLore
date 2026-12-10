@@ -14,6 +14,16 @@
   <script type="module" src="/static/app.mjs"></script>
 </head>
 <body data-library-open="true" data-settings-open="false" data-focus="false" data-reading-width="wide">
+  <section id="reader-lock" hidden aria-labelledby="reader-lock-heading">
+    <div>
+      <h1 id="reader-lock-heading">Sign in to continue</h1>
+      <p id="reader-lock-message" role="status">Checking your sign-in…</p>
+      <button id="reader-lock-login" type="button" class="primary" hidden>Sign in</button>
+      <button id="reader-lock-retry" type="button" class="quiet-control" hidden>Check again</button>
+      <a href="https://satinlore.com/" rel="noreferrer">Home</a>
+      <a id="reader-lock-switch" href="/" target="_blank" rel="noopener" hidden>Open the other account in a new tab</a>
+    </div>
+  </section>
   <a id="skip-to-story" class="skip-link" href="#main-content">Skip to your story</a>
   <header id="workspace-header" class="workspace-header">
     <div class="header-library">
@@ -74,7 +84,7 @@
         <p id="url-import-help" class="note">Paste a public AO3 link for SatinLore to open. For other sites, copy and paste the story instead.</p><a id="open-source-link" class="source-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Open story source ↗</a><button id="paste-source-trigger" class="quiet-control" hidden>Paste story text</button><p id="url-import-status" class="note" role="status" aria-live="polite"></p>
       </section>
       <label class="visually-hidden" for="draft-title">Story title</label><input id="draft-title" class="draft-title" type="text" maxlength="120" placeholder="Story title (optional)" autocomplete="off">
-      <label class="visually-hidden" for="draft-story">Write or paste your story</label><textarea id="draft-story" class="draft-story" maxlength="500000" rows="10" placeholder="Write or paste your story here…" aria-describedby="draft-help"></textarea>
+      <label class="visually-hidden" for="draft-story">Write or paste your story</label><textarea id="draft-story" autocomplete="off" class="draft-story" maxlength="500000" rows="10" placeholder="Write or paste your story here…" aria-describedby="draft-help"></textarea>
       <p id="draft-status" class="note" role="status" aria-live="polite"></p>
       <div class="draft-actions draft-actions-primary"><button id="open-draft" class="primary">Read story <span aria-hidden="true">→</span></button></div>
       <p id="draft-help" class="note draft-help">Only add stories you have permission to use. You can save your story once it opens.</p>
@@ -348,7 +358,7 @@
     <label for="file">Story file</label><input id="file" type="file" accept=".txt,.html,.htm,text/plain,text/html">
     <div class="file-divider"><span>or paste your story</span></div>
     <label for="story-title-input">Story title</label><input id="story-title-input" type="text" maxlength="120" placeholder="Untitled story" autocomplete="off">
-    <label for="source">Story text</label><textarea id="source" rows="8" maxlength="500000" placeholder="Your story begins here…" aria-describedby="import-help"></textarea>
+    <label for="source">Story text</label><textarea id="source" autocomplete="off" rows="8" maxlength="500000" placeholder="Your story begins here…" aria-describedby="import-help"></textarea>
     <p id="import-help" class="note">Up to 500 KB. A blank line starts a new paragraph.</p>
     <p id="import-status" class="note" role="status" aria-live="polite"></p><p class="privacy-note">You can save the story after you open it.</p>
     <div class="dialog-actions"><button id="import-stop" class="stop">Stop</button><button id="load" class="primary">Open story <span aria-hidden="true">→</span></button></div>
@@ -356,7 +366,7 @@
   <dialog id="edit-story-dialog" class="story-dialog" aria-labelledby="edit-story-heading">
     <div class="dialog-heading"><h2 id="edit-story-heading">Edit text as a copy</h2><button id="edit-story-close" class="icon-button" aria-label="Close text editor">×</button></div>
     <p id="edit-story-help" class="note">Your original and its reading settings stay intact. The edited copy opens paused and has its own analysis and save options.</p>
-    <label for="edit-story-source">Story text</label><textarea id="edit-story-source" rows="10" maxlength="500000" aria-describedby="edit-story-help"></textarea>
+    <label for="edit-story-source">Story text</label><textarea id="edit-story-source" autocomplete="off" rows="10" maxlength="500000" aria-describedby="edit-story-help"></textarea>
     <p id="edit-story-status" class="note" role="status" aria-live="polite"></p>
     <div class="dialog-actions"><button id="edit-story-stop" class="stop">Stop</button><button id="edit-story-cancel" type="button">Cancel</button><button id="edit-story-open" class="primary">Open edited copy</button></div>
   </dialog>
@@ -364,7 +374,7 @@
     <div class="dialog-heading"><h2 id="story-details-heading">Story settings</h2><button id="story-details-close" type="button" class="icon-button" aria-label="Close story settings">×</button></div>
     <form id="story-details-form">
       <label for="story-details-title">Story title</label><input id="story-details-title" type="text" maxlength="120" required autocomplete="off">
-      <label for="story-details-description">Description <span class="optional-tag">Optional</span></label><textarea id="story-details-description" rows="5" maxlength="1000"></textarea>
+      <label for="story-details-description">Description <span class="optional-tag">Optional</span></label><textarea id="story-details-description" autocomplete="off" rows="5" maxlength="1000"></textarea>
       <label for="story-details-shelf">Shelf</label><select id="story-details-shelf"><option value="">Unfiled</option></select>
       <p id="story-details-status" class="note" role="status"></p>
       <div class="dialog-actions"><button id="story-details-stop" type="button" class="stop">Stop</button><button id="story-details-cancel" type="button">Cancel</button><button id="story-details-save" type="submit" class="primary">Save settings</button></div>

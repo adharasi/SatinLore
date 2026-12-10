@@ -103,7 +103,7 @@ async function context({accessAssertion, width = 1180} = {}) {
     headers["CF-Connecting-IP"] = "192.0.2.42";
     if (accessAssertion) headers["Cf-Access-Jwt-Assertion"] = accessAssertion;
     const body = incoming.postDataBuffer();
-    const response = await mf.dispatchFetch(incoming.url(), {method: incoming.method(), headers, ...(body ? {body} : {})});
+    const response = await mf.dispatchFetch(incoming.url(), {method: incoming.method(), redirect: "manual", headers, ...(body ? {body} : {})});
     return route.fulfill({status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer())});
   });
   const page = await browserContext.newPage();
@@ -147,8 +147,25 @@ try {
 
   const reader = await context({width: 390});
   const page = reader.page;
-  await page.goto(app + link);
-  await page.getByRole("link", {name: "Create an account"}).click();
+  async function visitGuestRoute(path) {
+    // Resolve the Worker redirect manually so the browser stays inside the isolated fixture.
+    const redirect = await mf.dispatchFetch(app + path, {redirect: "manual"});
+    assert.equal(redirect.status, 303);
+    assert.equal(await redirect.text(), "");
+    const target = new URL(redirect.headers.get("Location"), app);
+    assert.equal(target.origin, app);
+    assert.equal(target.pathname, "/login");
+    await page.goto(target.href);
+  }
+  for (const path of ["/", "/index.html"]) {
+    await visitGuestRoute(path);
+    await page.waitForURL(app + "/login");
+    await expect(page.locator("#workspace-header, #draft-story, script[src$='/app.mjs']")).toHaveCount(0);
+  }
+  await visitGuestRoute(link);
+  await page.waitForURL(url => url.pathname === "/login" && url.searchParams.get("next") === "billing" &&
+    url.searchParams.get("ref") === "FIXTURE-PARTNER");
+  await page.locator("#signup-sign-in").click();
   await page.waitForURL(url => url.origin === app && url.pathname === "/signup" &&
     url.searchParams.get("ref") === "FIXTURE-PARTNER" && url.searchParams.get("next") === "billing");
   await expect(page.locator("#public-register-form")).toBeVisible();
@@ -282,13 +299,27 @@ try {
   await expect(page.locator("body")).not.toContainText(/simulat[eo]/i, {useInnerText: true});
   const retiredPaths = ["/beta", "/beta/simulator", "/beta/simulator-lab", "/simulator-lab", "/static/simulation.mjs"];
   const beta = await context({accessAssertion: tester});
-  await beta.page.goto(app);
+  await beta.page.goto(app + "/login");
   for (const profile of [page, beta.page]) {
     const statuses = await profile.evaluate(paths => Promise.all(paths.map(async path => (await fetch(path)).status)), retiredPaths);
     assert.deepEqual(statuses, retiredPaths.map(() => 404));
   }
   await page.locator("#draft-title").fill("My visit-only story");
   await page.locator("#draft-story").fill("The morning light reached the library.");
+  const currentCookies = await page.context().cookies(app);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true})));
+  await expect(page.locator("#draft-story")).toBeHidden();
+  await page.context().clearCookies();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true})));
+  await expect(page.locator("#reader-lock-login")).toBeVisible();
+  await expect(page.locator("#workspace-header, #reading-workspace, #empty-workspace").filter({visible: true})).toHaveCount(0);
+  await page.keyboard.press("Alt+n");
+  await expect(page.locator("#draft-story")).toBeHidden();
+  await page.context().addCookies(currentCookies);
+  await page.locator("#reader-lock-retry").click();
+  await expect(page.locator("#reader-lock")).toBeHidden();
+  await expect(page.locator("#draft-title")).toHaveValue("My visit-only story");
+  await expect(page.locator("#draft-story")).toHaveValue("The morning light reached the library.");
   await page.locator("#open-draft").click();
   await expect(page.locator("#story-title")).toHaveText("My visit-only story");
   await page.locator("#public-account").click();
