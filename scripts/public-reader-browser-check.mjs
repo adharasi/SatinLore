@@ -496,6 +496,39 @@ try {
   await expect(page.locator("#position")).toHaveText("Section 2 of 4");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 
+  for (const startedTyping of [false, true]) {
+    const draft = await browserPage(390, startedTyping ? {...desktop.account, preferences: null} : desktop.account);
+    await draft.context.addCookies([{name: "__Host-satinlore-reader", value: "fixture", url: origin, secure: true}]);
+    const responseGate = Promise.withResolvers();
+    await draft.page.route("**/api/account/library", async route => {
+      if (route.request().method() === "GET") await responseGate.promise;
+      return route.fallback();
+    });
+    await draft.page.goto(origin);
+    await expect(draft.page.locator("#public-account")).toHaveAccessibleName("Account, signed in");
+    if (!await draft.page.locator("#library-panel").isVisible()) await draft.page.locator("#toggle-library").click();
+    await draft.page.getByRole("button", {name: "Add a story", exact: true}).click();
+    const title = draft.page.getByRole("textbox", {name: "Story title"});
+    const body = draft.page.getByRole("textbox", {name: "Write or paste your story"});
+    if (startedTyping) {
+      await title.fill("Morning train");
+      await body.fill("I saw the dawn from my seat.");
+    }
+    responseGate.resolve();
+    await expect(draft.page.locator("#story-list")).toContainText("Synthetic browser story");
+    await expect(title).toBeVisible();
+    await expect(draft.page.locator("#experience-dialog")).toBeHidden();
+    await expect(title).toHaveValue(startedTyping ? "Morning train" : "");
+    await expect(body).toHaveValue(startedTyping ? "I saw the dawn from my seat." : "");
+    await expect(body).toBeFocused();
+    if (startedTyping) {
+      await draft.page.locator("#open-draft").click();
+      await expect(draft.page.locator("#story-title")).toHaveText("Morning train");
+    }
+    assert.equal(draft.posts.some(entry => entry.body.action === "saveStory"), false);
+    await draft.context.close();
+  }
+
   const recovery = await browserPage(390, desktop.account);
   await recovery.context.addCookies([{name: "__Host-satinlore-reader", value: "fixture", url: origin, secure: true}]);
   let libraryOnline = false;
