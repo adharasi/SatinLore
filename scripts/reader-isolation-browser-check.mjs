@@ -31,6 +31,7 @@ const mf = new Miniflare({
     OPENAI_API_KEY: "sk-proj-fixture-openai-key",
   },
   durableObjects: {
+    PRIVATE_FEEDBACK: {className: "PrivateFeedback", useSQLite: true},
     PUBLIC_READER_AUTH: {className: "PublicReaderAuth", useSQLite: true},
     READER_ACCOUNTS: {className: "ReaderAccount", useSQLite: true},
     LAUNCH_USAGE: {className: "LaunchUsage", useSQLite: true},
@@ -152,6 +153,62 @@ async function addBrowserData(page) {
   await newStory("Work in progress", unsavedText);
 }
 
+async function checkDeletionChoice(page) {
+  const disclosure = page.locator("#account-delete-panel > summary");
+  const choice = page.locator("#confirm-account-delete");
+  const confirm = page.locator("#account-delete-confirm");
+  let requests = 0;
+  const count = request => { if (request.url() === app + "/api/account/delete") requests++; };
+  page.on("request", count);
+  await page.locator("#open-app-settings").click();
+  for (const action of ["cancel", "collapse", "escape"]) {
+    await disclosure.click();
+    await expect(choice).not.toBeChecked();
+    await expect(confirm).toBeDisabled();
+    await expect(page.locator("#account-delete-feedback")).toHaveAttribute("href", "/support#data-heading");
+    await choice.check();
+    await expect(confirm).toBeEnabled();
+    if (action === "escape") {
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#app-settings-dialog")).toBeHidden();
+      await page.locator("#open-app-settings").click();
+    } else if (action === "cancel") {
+      await page.locator("#account-delete-cancel").click();
+      await expect(disclosure).toBeFocused();
+    } else await disclosure.click();
+    await expect(choice).toBeHidden();
+    await expect(choice).not.toBeChecked();
+    await expect(confirm).toBeDisabled();
+  }
+  await page.locator("#close-app-settings").click();
+  page.off("request", count);
+  assert.equal(requests, 0, "Dismissing a choice should never submit a deletion.");
+}
+
+async function checkCompletedDeletion(page) {
+  await page.locator("#open-app-settings").click();
+  await page.locator("#account-delete-panel > summary").click();
+  await page.locator("#confirm-account-delete").check();
+  await page.locator("#account-delete-confirm").click();
+  const heading = page.getByRole("heading", {name: "Account deleted"});
+  await expect(heading).toBeFocused();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await expect(page.locator("#reader-lock-login")).toBeHidden();
+  await expect(page.locator("#reader-lock-retry")).toBeHidden();
+  await expect(page.locator("#draft-story")).toBeHidden();
+  await api(page, library, {status: 401});
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted: true}));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}));
+  });
+  await expect(heading).toBeVisible();
+  const home = page.getByRole("link", {name: "Home", exact: true});
+  await expect(home).toHaveAttribute("href", "https://satinlore.com/");
+  await home.focus();
+  await expect(home).toBeFocused();
+  await home.click({trial: true}); // Check real pointer access without leaving the fixture.
+}
+
 async function openDownload(page) {
   if (await page.locator("#app-settings-dialog").isHidden()) await page.locator("#open-app-settings").click();
   await page.locator("#account-download > summary").click({timeout: 8000});
@@ -244,6 +301,7 @@ try {
 
   await addBrowserData(b);
   await b.setViewportSize({width: 375, height: 812});
+  await checkDeletionChoice(b);
   const [fileA] = await Promise.all([checkDownload(a, first), checkDownload(b, second)]);
   await b.setViewportSize({width: 1280, height: 720});
   await expect(b.locator("#draft-story")).toHaveValue(unsavedText);
@@ -267,6 +325,14 @@ try {
     await expect(a.locator("#account-download-confirm")).toBeHidden();
     release();
   }
+  // Retain a support tab across logout and a new sign-in in the same browser profile.
+  const support = await a.context().newPage();
+  await support.goto(app + "/support");
+  const oldNote = "The labels on the first page were easy to follow.";
+  await support.locator("#feedback-message").fill(oldNote);
+  await support.locator("#feedback-send").click();
+  await expect(support.locator("#feedback-list")).toContainText(oldNote);
+  await support.locator("#feedback-message").fill("An unfinished note for the original reader.");
   const sibling = await a.context().newPage();
   await sibling.goto(app + "/");
   await expect(sibling.locator("#story-title")).toHaveText(readers[0].title);
@@ -276,6 +342,9 @@ try {
   await expect(sibling.locator("#public-account-status")).toContainText("signed out");
   await expect(a.locator("#reader-lock")).toBeVisible();
   releaseAfterSignOut();
+  await expect(support.locator("#feedback-members")).toBeHidden();
+  await expect(support.locator("#feedback-list")).toBeEmpty();
+  await expect(support.locator("#feedback-message")).toHaveValue("");
   await expect(a.locator("#story-title")).toBeHidden();
   await expect(a.locator("#story-list")).toBeEmpty();
   for (const path of [library, usage, data]) await api(a, path, {status: 401, pageId: firstPage});
@@ -283,6 +352,10 @@ try {
   await sibling.goto(app + "/login");
   await signIn(sibling, readers[1]);
   await expect(sibling.locator("#story-title")).toHaveText(readers[1].title);
+  await expect(support.locator("#feedback-send")).toBeEnabled();
+  await expect(support.locator("#feedback-message")).toHaveValue("");
+  await expect(support.locator("#feedback-list")).toBeEmpty();
+  await support.close();
   await expect(sibling.locator("#story-list")).not.toContainText(readers[0].title);
   await expect(a.locator("#reader-lock-switch")).toBeVisible();
   await expect(a.locator("#public-credit-balance")).toBeHidden();
@@ -311,8 +384,27 @@ try {
   await signIn(a, readers[0]);
   await expect(a.locator("#story-title")).toHaveText(readers[0].title);
   assert.equal((await api(a, usage)).credits.remaining, usageA.credits.remaining);
+  // An open modal makes the confirmation page inert even when CSS hides Settings.
+  if (await a.locator("#library-panel").isHidden()) await a.locator("#toggle-library").click();
+  await a.locator("#new-story").click();
+  await expect(a.locator("#draft-story")).toHaveValue("");
+  await checkCompletedDeletion(a);
+  await b.setViewportSize({width: 320, height: 640});
+  await b.locator("#reader-lock-login").click();
+  const reveal = b.locator("#login-show-password");
+  await reveal.press("Enter");
+  await expect(b.locator("#public-password")).toHaveAttribute("type", "text");
+  await expect(reveal).toHaveAccessibleName("Hide password");
+  assert.ok(await b.locator("#public-account-dialog").evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth + 1));
+  await b.keyboard.press("Escape");
+  await b.locator("#reader-lock-login").click();
+  await expect(b.locator("#public-password")).toHaveAttribute("type", "password");
+  await signIn(b, readers[1]);
+  await b.setViewportSize({width: 375, height: 812});
+  await expect(b.locator("#draft-story")).toHaveValue(unsavedText);
+  await checkCompletedDeletion(b);
   assert.deepEqual(failures, []);
-  console.log("Local Worker isolation and account downloads passed for two verified accounts, two browser contexts and a shared tab.");
+  console.log("Local Worker isolation, account downloads and deletion passed for two verified accounts, two browser contexts and a shared tab.");
 } finally {
   await browser?.close();
   await mf.dispose();

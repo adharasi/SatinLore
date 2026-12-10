@@ -411,7 +411,10 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
       const billingPage = path === "/billing.html";
       if (billingPage && (!publicAuth || !launchUsageEnabled(env) || !read)) return finish(json({error: "Not found."}, 404));
       if (publicAuth && read && PUBLIC_ASSET_PATHS.has(path)) {
-        return serveAsset(request, env, path, { origin: config.origin, publicAuth: true });
+        // Support stays public. Only signed-in pages can request private feedback.
+        const reader = path === "/feedback.html" && !head ? await verifyPublicReader(request, config) : null;
+        return serveAsset(request, env, path, { origin: config.origin, publicAuth: true,
+          readerPage: reader ? await readerPageId(reader) : null });
       }
       const reverify = publicAuth ? () => verifyPublicReader(request, config) : () => verifyFounder(request, config, keyResolver);
       const session = await reverify();
@@ -421,14 +424,16 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
           readerPage: head ? null : await readerPageId(session)});
       }
       // The cookie can change in a sibling tab after the last access check.
-      // Bind writes and exports to this document before routing any account work.
+      // Bind writes, feedback and exports to the account that opened this document.
       const probe = read && url.pathname === "/api/access";
       const exporting = publicAuth && read && url.pathname === "/api/account/data";
-      if (publicAuth && (probe || ACCOUNT_ROUTES.includes(url.pathname))) {
+      const feedbackRoute = FEEDBACK_METHODS.has(url.pathname);
+      if (publicAuth && (probe || feedbackRoute || ACCOUNT_ROUTES.includes(url.pathname))) {
         const pageId = request.headers.get("X-SatinLore-Reader-Page");
         const source = request.headers.get("Sec-Fetch-Site");
-        if (session && (exporting || request.method === "POST") && (!pageId ||
+        if (session && (exporting || feedbackRoute || request.method === "POST") && (!pageId ||
             (source && source !== "same-origin") || (request.headers.has("Origin") && request.headers.get("Origin") !== url.origin))) {
+          if (feedbackRoute) return finish(json({error: "Reload the support page to manage your feedback."}, 403));
           return finish(json({error: exporting ? "Download your data from Settings in the reader." :
             "Reload the reader before changing your account."}, 403));
         }
@@ -541,7 +546,7 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
           return finish(json({ error: "The story link could not be opened. Try an AO3 HTML download instead." }, 503));
         }
       }
-      if (FEEDBACK_METHODS.has(url.pathname)) {
+      if (feedbackRoute) {
         const allowed = FEEDBACK_METHODS.get(url.pathname);
         if (!allowed.includes(request.method)) {
           const response = json({ error: "This action is not available." }, 405);
@@ -570,7 +575,9 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
               payload = { confirm: true };
             }
           }
-          if (Date.now() >= session.expiresAt) return finish(json({ error: "Founder access required." }, 403));
+          const expired = () => finish(publicAuth ? json({ error: "Sign in again to manage your feedback." }, 401) :
+            json({ error: "Founder access required." }, 403));
+          if (Date.now() >= session.expiresAt) return expired();
           const ownerScope = session.authMode === "email" ? "email" : config.audience;
           const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`satinlore:feedback:v1:${ownerScope}:${session.subject}`));
           const name = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -597,6 +604,10 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
             if (!previous.ok) return finish(previous);
             feedback.push(...(await previous.json()).feedback);
             feedback.sort((first, second) => second.createdAt - first.createdAt);
+          }
+          if (publicAuth) {
+            const renewed = await reverify();
+            if (!renewed || renewed.subject !== session.subject || Date.now() >= renewed.expiresAt) return expired();
           }
           if (url.pathname === "/api/my-data") {
             const exported = json({ scope: "SatinLore app feedback", exportedAt: Date.now(), feedback });

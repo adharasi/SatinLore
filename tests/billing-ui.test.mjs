@@ -4,7 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { appBasePath, appPath } from "../app/static/access.mjs";
 
-async function guestBilling({preview = false, search = ""} = {}) {
+async function billingPage({preview = false, search = "", request = () => Response.json({authenticated: false})} = {}) {
   const billing = (await readFile(new URL("../app/static/billing.mjs", import.meta.url), "utf8"))
     .replace(/^import .+;$/gm, "");
   const nodes = new Map();
@@ -13,7 +13,7 @@ async function guestBilling({preview = false, search = ""} = {}) {
     addEventListener() {},
     querySelector: selector => preview && selector === 'meta[name="satinlore-base-path"]' ? {content: "/beta"} : null,
     getElementById(id) {
-      if (!nodes.has(id)) nodes.set(id, { addEventListener() {} });
+      if (!nodes.has(id)) nodes.set(id, {querySelector: () => null, addEventListener(name, callback) { this[name] = callback; }});
       return nodes.get(id);
     },
   };
@@ -27,7 +27,7 @@ async function guestBilling({preview = false, search = ""} = {}) {
     appPath: path => appPath(path, document),
     appFetch: async (path, options) => {
       calls.push({path: appPath(path, document), options});
-      return {ok: true, json: async () => ({authenticated: false})};
+      return request(path, options);
     },
   };
   const result = await runInNewContext(`(async () => {${billing}\nreturn {providerUrl, billingReadApi};})()`, context);
@@ -35,12 +35,12 @@ async function guestBilling({preview = false, search = ""} = {}) {
 }
 
 test("only public reader billing reads use the account API", async () => {
-  assert.equal((await guestBilling()).billingReadApi, "/api/account/billing");
-  assert.equal((await guestBilling({preview: true})).billingReadApi, "/api/billing");
+  assert.equal((await billingPage()).billingReadApi, "/api/account/billing");
+  assert.equal((await billingPage({preview: true})).billingReadApi, "/api/billing");
 });
 
 test("billing opens only matching hosted payment pages and preserves Stripe Checkout's session fragment", async () => {
-  const {providerUrl} = await guestBilling();
+  const {providerUrl} = await billingPage();
   const checkout = "https://checkout.stripe.com/c/pay/cs_test_FixtureAb1#fixture%2Fpayload";
   const portal = "https://billing.stripe.com/p/session?secret=test_FixtureAb1";
   assert.equal(providerUrl(checkout, "checkout"), checkout);
@@ -59,7 +59,7 @@ test("billing opens only matching hosted payment pages and preserves Stripe Chec
 
 test("beta billing keeps access, signup and order sign-in paths under beta", async () => {
   const order = "00000000-0000-4000-8000-000000000001";
-  const {nodes, calls, providerUrl} = await guestBilling({preview: true, search: `?ref=BETA1&order=${order}`});
+  const {nodes, calls, providerUrl} = await billingPage({preview: true, search: `?ref=BETA1&order=${order}`});
   assert.deepEqual(calls.map(value => value.path), ["/beta/api/access"]);
   assert.equal(calls[0].options.credentials, "same-origin");
   assert.equal(nodes.get("billing-sign-in-link").href, `/beta/login?next=billing&ref=BETA1&order=${order}`);
@@ -107,4 +107,48 @@ test("billing hides private details on suspension and reloads an account switch 
   assert.equal(reloads, 1);
   listeners.get("storage")({key: "satinlore.public-session-change"});
   assert.equal(reloads, 2);
+});
+
+test("an unconfirmed renewal shows recovery help until refreshed and preserves one-time credits", async () => {
+  const now = Date.now(), past = now - 86_400_000, future = now + 86_400_000;
+  const subscription = {id: "fixture", currency: "USD", rebillAmountMinor: 999, renews: true,
+    status: "past-due", paidThrough: past};
+  const {nodes, calls} = await billingPage({preview: true, request(path) {
+    switch (path) {
+      case "/api/access": return Response.json({authenticated: true});
+      case "/api/account/usage": return Response.json({enabled: true, unit: "nano_usd",
+        credits: {remaining: 700_000_000}, month: {used: 0, limit: 1_000_000_000},
+        subscription: subscription.status === "active" ? {remaining: 100_000_000, endsAt: future} : null});
+      case "/api/billing/subscription": return Response.json({subscription});
+      case "/api/billing/plans": return Response.json({plans: []});
+      default: throw Error("Unexpected request");
+    }
+  }});
+  const recovery = nodes.get("subscription-recovery"), details = nodes.get("subscription-details");
+  const refresh = () => nodes.get("refresh-usage").click();
+  assert.equal(nodes.get("subscription-status").textContent, "Renewal not yet confirmed");
+  assert.match(details.textContent, /per month\. Your paid period ended on/);
+  assert.equal(recovery.hidden, false);
+  assert.equal(nodes.get("credit-remaining").textContent, "70");
+  assert.equal(nodes.get("show-cancel-subscription").hidden, false);
+
+  Object.assign(subscription, {status: "active", paidThrough: future});
+  await refresh();
+  assert.equal(recovery.hidden, true);
+  assert.match(details.textContent, /paid period ends on/);
+  assert.equal(nodes.get("credit-remaining").textContent, "80");
+
+  Object.assign(subscription, {status: "canceled", renews: false});
+  await refresh();
+  assert.match(details.textContent, /^Your paid period ends on/);
+  assert.equal(nodes.get("show-cancel-subscription").hidden, true);
+  subscription.paidThrough = past;
+  await refresh();
+  assert.match(details.textContent, /^Your paid period ended on/);
+  assert.equal(recovery.hidden, true);
+  Object.assign(subscription, {status: "expired", paidThrough: null});
+  await refresh();
+  assert.equal(details.textContent, "");
+  assert.equal(recovery.hidden, true);
+  assert.ok(calls.every(({options}) => !options.method || options.method === "GET"));
 });

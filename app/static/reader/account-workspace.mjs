@@ -1,3 +1,4 @@
+import {appPath} from '../access.mjs';
 import {createStoryId} from './identity.mjs';
 
 const presetKeys=['id','name','toy','scope','storyId','mode','channels','activeChannels','ceiling','version'];
@@ -51,10 +52,60 @@ export function mountAccountWorkspace({client,welcomeMount,settingsMount,presetM
   const settingsStatus=el(document,'p','','note');settingsStatus.setAttribute('role','status');
   const deleteChoice=el(document,'input');deleteChoice.type='checkbox';deleteChoice.id='confirm-account-delete';
   const deleteLabel=el(document,'label','','check-label');deleteLabel.append(deleteChoice,document.createTextNode(publicMode?'I want to delete my SatinLore account.':'Remove my saved toy presets and app profile.'));
-  const deleteButton=button(publicMode?'Delete my account':'Delete account data',async()=>{if(!deleteChoice.checked){note='Confirm the account data you want to remove.';render();return;}onStop();if(await client.delete({publicMode}))onDeleted();deleteChoice.checked=false;});
   const exportButton=button('Download my presets',()=>{onStop();const blob=new Blob([JSON.stringify({version:1,presets:client.snapshot().presets},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=el(document,'a');a.href=url;a.download='SatinLore-private-presets.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
   const signout=el(document,'a','Sign out');signout.href='/cdn-cgi/access/logout';signout.addEventListener('click',()=>onStop());
-  const deletion=el(document,'details');deletion.append(el(document,'summary',publicMode?'Delete account':'Account data'),el(document,'p',publicMode?'Deleting your account removes your password sign-in, profile, account stories and their progress, reading preferences and toy presets. You’ll be signed out on all devices. Browser-saved stories stay here. Manage submitted feedback separately on the Feedback & data page.':'This removes app presets and profile data. Your email sign-in, browser stories and separately consented beta recordings are managed separately.','note'),deleteLabel,deleteButton);
+  const settings=document.getElementById('app-settings-dialog');
+  const deletion=el(document,'details');
+  deletion.id='account-delete-panel';
+  const summary=el(document,'summary',publicMode?'Delete account':'Account data');
+  deletion.append(summary,el(document,'p',publicMode?
+    'You’ll be signed out on all devices. Your sign-in, profile, saved account stories, progress, preferences and toy presets will be deleted. Stories saved on this browser will stay here.':
+    'This removes app presets and profile data. Your email sign-in, browser stories and separately consented beta recordings are managed separately.','note'));
+  if(publicMode){
+    const notice=el(document,'p','Feedback is separate. ','note');
+    const link=el(document,'a','Manage your feedback');
+    link.id='account-delete-feedback';
+    link.href=appPath('/support#data-heading',document);
+    link.target='_blank';link.rel='noopener';
+    link.append(el(document,'span',' (opens in a new tab)','visually-hidden'));
+    notice.append(link,document.createTextNode(' before deleting your account.'));
+    deletion.append(notice);
+  }
+  const cancelDelete=button('Cancel',()=>{
+    resetDeletion();
+    summary.focus();
+  });
+  cancelDelete.id='account-delete-cancel';
+  const deleteButton=button(publicMode?'Delete my account':'Delete account data',async()=>{
+    updateDeletion(client.snapshot());
+    if(deleteButton.disabled)return;
+    deleteChoice.checked=false;
+    deleteButton.disabled=true;
+    onStop();
+    if(await client.delete({publicMode}))onDeleted();
+  },'stop');
+  deleteButton.id='account-delete-confirm';
+  const actions=el(document,'div','','dialog-actions');
+  actions.append(cancelDelete,deleteButton);
+  deletion.append(deleteLabel,actions);
+  function resetDeletion(){
+    deletion.open=false;
+    deleteChoice.checked=false;
+    deleteButton.disabled=true;
+  }
+  function updateDeletion(state){
+    const ready=state.registered&&state.state==='ready'&&!state.busy;
+    if(!state.registered&&lastRegistered)resetDeletion();
+    if(!ready)deleteChoice.checked=false;
+    deleteChoice.disabled=!ready;
+    cancelDelete.disabled=state.busy;
+    deleteButton.disabled=!ready||!deleteChoice.checked||!deletion.open||!settings?.open||document.hidden;
+  }
+  deleteChoice.addEventListener('change',()=>updateDeletion(client.snapshot()));
+  deletion.addEventListener('toggle',()=>{if(!deletion.open)resetDeletion();});
+  settings?.addEventListener('close',resetDeletion);
+  settings?.addEventListener('cancel',resetDeletion);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)resetDeletion();});
   const refresh=retry.cloneNode?button('Refresh account',()=>client.load()):retry;
   settingsMount?.append(settingsStatus,refresh,exportButton,deletion,...(publicMode?[]:[signout]));
   const picker=el(document,'select');picker.id='account-preset-picker';picker.setAttribute('aria-label','Saved toy preset');
@@ -89,7 +140,7 @@ export function mountAccountWorkspace({client,welcomeMount,settingsMount,presetM
       state.registered?'Your toy presets sync across the app and beta. Use Save on this browser to keep a story.':client.hosted?'Set up saved presets from the welcome panel.':'Account presets are available in the signed-in hosted app.';
     if(publicMode){
       const guest=state.state==='local';
-      if(guest&&lastRegistered){selected='';name.value='';scope.value='account';deleteChoice.checked=false;}
+      if(guest&&lastRegistered){selected='';name.value='';scope.value='account';}
       settingsStatus.hidden=!settingsStatus.textContent;
       refresh.hidden=guest||state.state==='ready';
       refresh.disabled=state.busy;
@@ -98,7 +149,7 @@ export function mountAccountWorkspace({client,welcomeMount,settingsMount,presetM
       picker.hidden=apply.hidden=remove.hidden=saveDetails.hidden=guest;
       signIn.hidden=!guest;
     }
-    exportButton.disabled=!state.registered||state.busy;deleteButton.disabled=!state.registered||state.busy;
+    exportButton.disabled=!state.registered||state.busy;updateDeletion(state);
     const available=state.presets.filter(p=>p.toy===context.model&&(p.scope==='account'||p.storyId===context.storyId));
     const next=JSON.stringify(available.map(p=>[p.id,p.name,p.scope]));
     if(next!==signature){signature=next;picker.replaceChildren();const empty=el(document,'option','Choose a saved preset');empty.value='';picker.append(empty);for(const p of available){const option=el(document,'option',`${p.name}${p.scope==='story'?' · this story':''}`);option.value=p.id;picker.append(option);}if(!available.some(p=>p.id===selected))selected='';picker.value=selected;}
