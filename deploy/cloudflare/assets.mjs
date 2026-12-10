@@ -33,6 +33,7 @@ export const READER_ASSETS = Object.freeze([
   ["reader/calibration.mjs", "/static/reader/calibration.mjs"],
   ["reader/calibration-view.mjs", "/static/reader/calibration-view.mjs"],
   ["reader/account-workspace.mjs", "/static/reader/account-workspace.mjs"],
+  ["reader/account-download.mjs", "/static/reader/account-download.mjs"],
   ["reader/account-library.mjs", "/static/reader/account-library.mjs"],
   ["reader/experience-preferences.mjs", "/static/reader/experience-preferences.mjs"],
   ["reader/experience-dialog.mjs", "/static/reader/experience-dialog.mjs"],

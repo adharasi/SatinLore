@@ -269,7 +269,11 @@ test("mounted beta isolates password accounts and supports a sandbox subscriptio
   // the beta auth namespace and clear only the cookie scoped to that mount.
   const stageDuplicate = (await enroll(stageAuth, productionReader)).split(";")[0];
   const duplicateProfile = await readJson(beta("/beta/api/account", {cookie: stageDuplicate}));
-  const removed = await beta("/beta/api/account/delete", {cookie: stageDuplicate, body: {confirm: true, expectedRevision: duplicateProfile.revision}});
+  const duplicatePage = await (await beta("/beta/", {cookie: stageDuplicate})).text();
+  const marker = duplicatePage.match(/name="satinlore-reader-page" content="([^"]+)"/)?.[1];
+  assert.ok(marker);
+  const removed = await beta("/beta/api/account/delete", {cookie: stageDuplicate,
+    headers: {"X-SatinLore-Reader-Page": marker}, body: {confirm: true, expectedRevision: duplicateProfile.revision}});
   assert.equal((await readJson(removed)).registered, false);
   assert.match(removed.headers.get("Set-Cookie"), /^__Secure-satinlore-beta-reader=; Path=\/beta;.*Max-Age=0$/);
   assert.equal((await stageAuth("login", credentials(productionReader))).status, 401);

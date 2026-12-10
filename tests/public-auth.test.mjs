@@ -299,7 +299,8 @@ test("password registration, verification, login and recovery run on SQLite with
   assert.equal(account.revision, 1, "Password enrollment preserves the previously created reader account.");
   assert.equal(account.presets.length, 0);
   assert.equal((await usage(cookie)).credits.trial, 0, "A previously stored passwordless reader earns no new signup grant.");
-  const saved = await request("/api/presets", { cookie, body: {
+  const pageHeaders = {"X-SatinLore-Reader-Page": pageCheck};
+  const saved = await request("/api/presets", { cookie, headers: pageHeaders, body: {
     expectedRevision: account.revision, preset: {
       id: crypto.randomUUID(), name: "Synthetic setting", toy: "flexer", scope: "account", storyId: null, mode: "story",
       channels: { vibrate: { minimum: 0, background: 1, preferred: 3, maximum: 5, recovery: 0, gain: 1, rhythm: "steady" } },
@@ -312,10 +313,25 @@ test("password registration, verification, login and recovery run on SQLite with
   assert.deepEqual(library.stories, []);
   const story = { id: crypto.randomUUID(), title: "Synthetic story", text: "The two characters walked into the library.",
     corrections: [0], position: 0, analysisVersion: "fixture" };
-  const savedStory = await request("/api/account/library", { cookie, body: {
+  const savedStory = await request("/api/account/library", { cookie, headers: pageHeaders, body: {
     action: "saveStory", expectedOwner: library.owner, expectedRevision: library.revision, story,
   } });
   assert.equal(savedStory.status, 200, savedStory.status === 200 ? "" : await savedStory.text());
+  const exportPath = "/api/account/data";
+  const exportHeaders = {"X-SatinLore-Reader-Page": pageCheck, "Sec-Fetch-Site": "same-origin"};
+  assert.equal((await request(exportPath)).status, 401);
+  assert.equal((await request(exportPath, {cookie})).status, 403);
+  for (const source of ["same-site", "cross-site", "none"]) {
+    assert.equal((await request(exportPath, {cookie, headers: {...exportHeaders, "Sec-Fetch-Site": source}})).status, 403);
+  }
+  assert.equal((await request(exportPath, {cookie, headers: {"X-SatinLore-Reader-Page": pageCheck + "x"}})).status, 409);
+  const download = await request(exportPath, {cookie, headers: exportHeaders});
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get("Cache-Control"), "no-store");
+  const archive = await download.json();
+  assert.equal(archive.account.id, account.account.id);
+  assert.equal(archive.library.stories[0].text, story.text);
+  assert.equal(archive.presets.length, 1);
   assert.deepEqual(await (await request("/api/scene-analysis", { cookie })).json(), { available: false });
   const analysis = await request("/api/scene-analysis", { cookie, body: { cues } });
   assert.equal(analysis.status, 429, "Signing in cannot fund an existing account.");
@@ -448,7 +464,7 @@ test("password registration, verification, login and recovery run on SQLite with
   assert.equal((await auth("logout-all", {}, { cookie: cookies[0] })).status, 401);
   assert.equal((await (await request("/api/access", { cookie: resetCookie })).json()).authenticated, true);
 
-  const response = await request("/api/account/delete", { body: { confirm: true, expectedRevision: savedAccount.revision }, cookie: resetCookie });
+  const response = await request("/api/account/delete", { headers: pageHeaders, body: { confirm: true, expectedRevision: savedAccount.revision }, cookie: resetCookie });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).registered, false);
   assert.match(response.headers.get("Set-Cookie"), /Max-Age=0/);
@@ -478,7 +494,29 @@ test("password registration, verification, login and recovery run on SQLite with
   const returningCookie = returning.headers.get("Set-Cookie").split(";")[0];
   assert.equal((await usage(returningCookie)).credits.remaining, 1_000_000_000);
   const revision = (await (await request("/api/account", {cookie: returningCookie})).json()).revision;
-  assert.equal((await request("/api/account/delete", {cookie: returningCookie, body: {confirm: true, expectedRevision: revision}})).status, 200);
+  // The original tab still has the first reader's marker. A matching revision
+  // must never let its pending changes apply to the newly signed-in reader.
+  const removal = {confirm: true, expectedRevision: revision};
+  assert.equal(revision, account.revision);
+  for (const [path, body] of [
+    ["/api/account/delete", removal], ["/api/account", {action: "create"}],
+    ["/api/presets", {preset: savedAccount.presets[0], expectedRevision: revision}],
+    ["/api/presets/delete", {id: savedAccount.presets[0].id, expectedRevision: revision}],
+    ["/api/account/library", {action: "saveStory", story, expectedOwner: library.owner, expectedRevision: 0}],
+  ]) {
+    assert.equal((await request(path, {cookie: returningCookie, body})).status, 403);
+    const stale = await request(path, {cookie: returningCookie, headers: pageHeaders, body});
+    assert.equal(stale.status, 409);
+    assert.equal(stale.headers.get("Set-Cookie"), null);
+    assert.match((await stale.json()).error, /different account/i);
+  }
+  for (const path of ["/api/account", "/api/account/library", "/api/account/data"]) {
+    assert.equal((await request(path, {cookie: returningCookie, headers: pageHeaders})).status, 409);
+  }
+  const currentPage = await (await request("/", {cookie: returningCookie})).text();
+  const currentMarker = currentPage.match(/name="satinlore-reader-page" content="([^"]+)"/)?.[1];
+  assert.ok(currentMarker);
+  assert.equal((await request("/api/account/delete", {cookie: returningCookie, headers: {"X-SatinLore-Reader-Page": currentMarker}, body: removal})).status, 200);
   await resetCooldown();
   const again = await (await send("third@example.test")).json();
   const againCode = outbound.at(-1).code;

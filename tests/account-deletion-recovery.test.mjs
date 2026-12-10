@@ -67,6 +67,7 @@ test("durable deletion waits for revocation, survives lost acknowledgements, and
       AUTH_SES_ACCESS_KEY_ID: "A".repeat(20), AUTH_SES_SECRET_ACCESS_KEY: "B".repeat(40)},
     durableObjects: {READER_ACCOUNTS: {className: "ReaderAccount", useSQLite: true},
       PUBLIC_READER_AUTH: {className: "PublicReaderAuth", useSQLite: true}},
+    serviceBindings: {ASSETS: async () => new Response("<html><head></head></html>")},
     async outboundService(request) {
       assert.equal(request.url, "https://email.eu-north-1.amazonaws.com/v2/email/outbound-emails");
       const mail = await request.json();
@@ -77,8 +78,10 @@ test("durable deletion waits for revocation, survives lost acknowledgements, and
     },
   });
   t.after(() => mf.dispose());
+  let marker;
   const req = (path, body, cookie) => mf.dispatchFetch(origin + path, {method: body ? "POST" : "GET",
     headers: {Origin: origin, "CF-Connecting-IP": "192.0.2.10", ...(body ? {"Content-Type": "application/json"} : {}),
+      ...(body && path.startsWith("/api/account/") ? {"X-SatinLore-Reader-Page": marker} : {}),
       ...(cookie ? {Cookie: cookie} : {})}, ...(body ? {body: JSON.stringify(body)} : {})});
   const authNs = await mf.getDurableObjectNamespace("PUBLIC_READER_AUTH");
   const auth = authNs.get(authNs.idFromName("public-reader-auth:v1"));
@@ -100,6 +103,8 @@ test("durable deletion waits for revocation, survives lost acknowledgements, and
   const signed = await login(password);
   assert.equal(signed.status, 200);
   const cookie = signed.headers.get("Set-Cookie").split(";")[0];
+  marker = (await (await req("/", null, cookie)).text()).match(/name="satinlore-reader-page" content="([^"]+)"/)?.[1];
+  assert.ok(marker);
   const profile = await (await req("/api/account", null, cookie)).json();
   const library = await (await req("/api/account/library", null, cookie)).json();
   assert.equal((await req("/api/account/library", {action: "saveStory", expectedOwner: library.owner, expectedRevision: library.revision,
