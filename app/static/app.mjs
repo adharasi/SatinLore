@@ -2418,9 +2418,32 @@ function announceSessionChange() {
   catch { /* The authenticated guard and owner check still isolate writes. */ }
 }
 
+let creditBalanceRequest = 0;
+async function refreshPublicCreditBalance() {
+  const target = $("public-credit-balance");
+  if (!target) return;
+  const current = ++creditBalanceRequest;
+  target.hidden = !publicSignedIn || !document.querySelector('meta[name="satinlore-launch-usage"]');
+  target.textContent = "";
+  if (target.hidden) return;
+  target.textContent = "Checking your credits…";
+  try {
+    const response = await appFetch("/api/account/usage", {credentials: "same-origin", cache: "no-store", redirect: "error",
+      signal: AbortSignal.timeout(10000)});
+    if (!response.ok) throw Error();
+    const state = await response.json();
+    if (!Number.isSafeInteger(state.credits?.remaining) || !Number.isSafeInteger(state.subscription?.remaining)) throw Error();
+    const credits = (state.credits.remaining + state.subscription.remaining) / 10_000_000;
+    if (current === creditBalanceRequest) target.textContent = `${new Intl.NumberFormat(undefined, {maximumFractionDigits: 2}).format(credits)} credits remaining`;
+  } catch {
+    if (current === creditBalanceRequest) target.textContent = "Your credit balance is temporarily unavailable.";
+  }
+}
+
 function updatePublicSession(signedIn) {
   if (publicSignedIn === signedIn) return;
   publicSignedIn = signedIn;
+  if (!signedIn || $("public-account-dialog")?.open) void refreshPublicCreditBalance();
   publicAccount?.update(signedIn);
   text("open-account-welcome", signedIn ? "Manage sign-in" : "Sign in");
   if (signedIn) {
@@ -2447,7 +2470,7 @@ if (publicMode) {
   text("account-storage-description", "Choose Save to my account on any story you want to open on other devices. Your reading settings and toy presets also sync when you sign in.");
   publicAccount = mountPublicAccount({document,
     request: (action, body) => requestAccount(action, body, appFetch),
-    openDialog: opener => openDialog("public-account-dialog", opener),
+    openDialog: opener => { openDialog("public-account-dialog", opener); void refreshPublicCreditBalance(); },
     closeDialog: () => closeDialog("public-account-dialog"),
     onVerified: async () => {
       announceSessionChange();

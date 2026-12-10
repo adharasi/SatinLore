@@ -45,7 +45,7 @@ const mf = new Miniflare({
     FOUNDER_EMAIL: founderEmail, ACCESS_TEAM_DOMAIN: new URL(issuer).host, ACCESS_AUD: audience,
     APP_BETA_ACCESS_AUD: betaAudience, BETA_TESTER_EMAILS: testerEmail,
     LAUNCH_BILLING_ENABLED: "true", LAUNCH_BILLING_ADMIN_ENABLED: "true", LAUNCH_BILLING_POSTBACK_ENABLED: "true",
-    LAUNCH_AI_COST_METERING_ENABLED: "true", LAUNCH_AI_TRIAL_NANO_USD: "0",
+    LAUNCH_AI_COST_METERING_ENABLED: "true", LAUNCH_AI_TRIAL_NANO_USD: "0", LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD: "100000000000",
     VEROTEL_SHOP_ID: shopId, VEROTEL_SIGNATURE_KEY: signatureKey, OPENAI_API_KEY: "sk-proj-fixture-openai-key",
   },
   durableObjects: Object.fromEntries(Object.entries(stores).map(([name, className]) => [name, {className, useSQLite: true}])),
@@ -162,15 +162,16 @@ try {
   await page.locator("#public-password").fill(password);
   await page.locator("#public-login").click();
   await page.waitForURL(`${app}${link}`);
-  await expect(page.locator("#credit-remaining")).toHaveText("0");
+  await expect(page.locator("#credit-remaining")).toHaveText("100");
   await expect(page.locator("#month-limit")).toHaveText("1,000");
-  assert.equal(await sceneRequest(page), 429);
-  assert.equal(modelCalls, 0);
+  assert.equal((await readUsage(page)).credits.trial, 1_000_000_000);
+  assert.equal(await sceneRequest(page), 200);
+  assert.equal(modelCalls, 1);
 
-  const monthlyOption = page.locator('input[name="billing-plan"][value="monthly"]');
+  const monthlyOption = page.locator('input[name="billing-plan"][value="monthly-reader"]');
   const packOption = id => page.locator(`input[name="billing-plan"][value="${id}"]`);
   await expect(page.locator("#monthly-options")).toContainText("$9.99 / month");
-  await expect(page.locator("#monthly-options")).toContainText("200 credits per month");
+  await expect(page.locator("#monthly-options")).toContainText("250 credits per month");
   for (const [name, price, credits] of [["Starter Top-up", "$4.99", "100 credits"],
     ["Plus Top-up", "$9.49", "200 credits"], ["Stock-up", "$17.99", "400 credits"]]) {
     const card = page.locator("#top-up-options label").filter({hasText: name});
@@ -188,37 +189,39 @@ try {
   const orderUrl = checkoutUrl.searchParams.get("successURL");
   await page.goto(orderUrl);
   await expect(page.locator("#order-status")).toContainText("Waiting for payment confirmation");
-  await expect(page.locator("#credit-remaining")).toHaveText("0");
+  await expect(page.locator("#credit-remaining")).toHaveText("99.99");
   const packPayment = {type: "purchase", saleID: "4422", transactionID: "4423", priceAmount: "4.00", priceCurrency: "USD"};
   for (let attempt = 0; attempt < 2; attempt++) await confirmPayment(packPayment);
   await page.getByRole("button", {name: "Refresh usage"}).click();
   await expect(page.locator("#order-status")).toContainText("Payment confirmed");
-  await expect(page.locator("#credit-remaining")).toHaveText("100");
+  await expect(page.locator("#credit-remaining")).toHaveText("199.99");
   assert.equal(await sceneRequest(page), 200);
-  assert.equal(modelCalls, 1);
+  assert.equal(modelCalls, 2);
   await page.getByRole("button", {name: "Refresh usage"}).click();
-  await expect(page.locator("#month-used")).toHaveText("0.01");
-  await expect(page.locator("#credit-remaining")).toHaveText("99.99");
+  await expect(page.locator("#month-used")).toHaveText("0.02");
+  await expect(page.locator("#credit-remaining")).toHaveText("199.98");
   const charged = await readUsage(page);
   assert.equal(charged.unit, "nano_usd");
-  assert.equal(charged.month.used, 120_000);
-  assert.equal(charged.credits.remaining, 999_880_000);
+  assert.equal(charged.month.used, 240_000);
+  assert.equal(charged.credits.remaining, 1_999_760_000);
 
   await admin.page.getByRole("button", {name: "Refresh records"}).click();
   await expect(admin.page.locator("#orders-list")).toContainText("FIXTURE-PARTNER: $0.80 commission");
   await confirmPayment({...packPayment, event: "credit", transactionID: "4424", parentID: "4423"});
   await page.getByRole("button", {name: "Refresh usage"}).click();
   await expect(page.locator("#order-status")).toContainText("refunded");
-  await expect(page.locator("#credit-remaining")).toHaveText("0");
-  assert.equal(await sceneRequest(page), 429);
-  assert.equal(modelCalls, 1);
+  await expect(page.locator("#credit-remaining")).toHaveText("99.98");
+  assert.equal((await readUsage(page)).credits.purchased, 0);
+  assert.equal(modelCalls, 2);
   await admin.page.getByRole("button", {name: "Refresh records"}).click();
   await expect(admin.page.locator("#orders-list")).toContainText("FIXTURE-PARTNER: $0.00 commission");
+  await expect(admin.page.locator("#payment-totals")).toContainText("Refunds $4.00");
+  await expect(admin.page.locator("#payment-totals")).toContainText("After reversals $0.00");
 
   await monthlyOption.check();
   await expect(page.locator("#promotion")).toBeHidden();
   await page.getByRole("button", {name: "Check price"}).click();
-  await expect(page.locator("#quote-status")).toContainText("200 credits per month. $9.99 today, then $9.99 per month until canceled.");
+  await expect(page.locator("#quote-status")).toContainText("250 credits per month. $9.99 today, then $9.99 per month until canceled.");
   await page.getByRole("button", {name: "Continue to secure checkout"}).click();
   await expect(page.getByRole("heading", {name: "Fixture checkout"})).toBeVisible();
   assert.equal(checkoutUrl.searchParams.get("type"), "subscription");
@@ -228,19 +231,19 @@ try {
   const subscriptionOrder = checkoutUrl.searchParams.get("successURL");
   await page.goto(subscriptionOrder);
   await expect(page.locator("#subscription-status")).toContainText("Waiting for payment confirmation");
-  await expect(page.locator("#credit-remaining")).toHaveText("0");
+  await expect(page.locator("#credit-remaining")).toHaveText("99.98");
   const nextChargeOn = new Date(Date.now() + 28 * 86400000).toISOString().slice(0, 10);
   const subscriptionPayment = {type: "subscription", subscriptionType: "recurring", saleID: "5522", transactionID: "5523",
     event: "initial", period: "P1M", priceAmount: "9.99", priceCurrency: "USD", nextChargeOn};
   for (let attempt = 0; attempt < 2; attempt++) await confirmPayment(subscriptionPayment);
   await page.getByRole("button", {name: "Refresh usage"}).click();
   await expect(page.locator("#subscription-status")).toHaveText("Active");
-  await expect(page.locator("#credit-remaining")).toHaveText("200");
-  await expect(page.locator("#credit-breakdown")).toContainText("200 subscription credits");
+  await expect(page.locator("#credit-remaining")).toHaveText("349.98");
+  await expect(page.locator("#credit-breakdown")).toContainText("250 subscription credits");
   await expect(monthlyOption).toBeDisabled();
   await expect(packOption("starter-top-up")).toBeEnabled();
   await admin.page.getByRole("button", {name: "Refresh records"}).click();
-  await expect(admin.page.locator("#subscription-charges-list")).toContainText("$9.99 · 200 credits");
+  await expect(admin.page.locator("#subscription-charges-list")).toContainText("$9.99 · 250 credits");
 
   await page.getByRole("button", {name: "Cancel renewal"}).click();
   await page.getByRole("button", {name: "Continue to cancellation"}).click();
@@ -254,7 +257,7 @@ try {
   await page.getByRole("button", {name: "Refresh usage"}).click();
   await expect(page.locator("#subscription-status")).toHaveText("Renewal canceled");
   await expect(page.getByRole("button", {name: "Cancel renewal"})).toBeHidden();
-  await expect(page.locator("#credit-remaining")).toHaveText("200");
+  await expect(page.locator("#credit-remaining")).toHaveText("349.98");
   await expect(monthlyOption).toBeDisabled();
   await page.getByRole("link", {name: "Back to the reader"}).click();
   await expect(page.locator("#public-account")).toBeVisible();

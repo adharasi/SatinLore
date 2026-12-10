@@ -267,16 +267,18 @@ export class ReaderAccount {
       if (request.method !== "POST" || request.headers.get("Origin") !== APP_ORIGIN) return result({ error: "Not found." }, 404);
       const body = await accountJson(request);
       const now = Date.now();
-      if (!exact(body, ["issuedAt"]) || !Number.isSafeInteger(body.issuedAt) || body.issuedAt <= 0 || body.issuedAt > now) fail();
+      if (!(exact(body, ["issuedAt"]) || (exact(body, ["issuedAt", "verifiedSignup"]) && body.verifiedSignup === true)) || !Number.isSafeInteger(body.issuedAt) || body.issuedAt <= 0 || body.issuedAt > now) fail();
       return this.storage.transaction(async txn => {
         const state = await txn.get("state") || emptyState();
         // A code requested before deletion must not recreate the deleted account.
         if ((state.deletedAt ?? 0) >= body.issuedAt) fail("Request a new sign-in code to create an account.", 409);
-        if (state.account) return result({ ok: true });
+        if (state.account) return result({ ok: true, welcomeEligible: state.welcomeEligible === true });
+        // Keep this flag across a failed credential commit. Historical profiles and deletions never qualify.
+        state.welcomeEligible = body.verifiedSignup === true && state.revision === 0 && !state.deletedAt;
         state.account = { id: crypto.randomUUID(), createdAt: now, adultConfirmedAt: now };
         state.revision++;
         await txn.put("state", state);
-        return result({ ok: true }, 201);
+        return result({ ok: true, welcomeEligible: state.welcomeEligible }, 201);
       });
     }
     if (!ACCOUNT_ROUTES.includes(url.pathname)) return result({ error: "Not found." }, 404);
@@ -349,13 +351,18 @@ export class ReaderAccount {
 }
 
 /** The email Worker calls this only after consuming an adult-confirmed, current code. */
-export async function ensureEmailAccount(env, config, session, issuedAt) {
-  if (session?.authMode !== "email" || session.expiresAt <= Date.now()) return false;
+export async function prepareEmailAccount(env, config, session, issuedAt, verifiedSignup) {
+  if (session?.authMode !== "email" || session.expiresAt <= Date.now()) return null;
   const identity = await accountIdentity(config, session);
   const response = await env.READER_ACCOUNTS.get(env.READER_ACCOUNTS.idFromName(identity)).fetch(new Request(INTERNAL_ORIGIN + ENSURE_EMAIL_ACCOUNT, {
-    method: "POST", headers: { Origin: config.origin, "Content-Type": "application/json" }, body: JSON.stringify({ issuedAt }),
+    method: "POST", headers: { Origin: config.origin, "Content-Type": "application/json" }, body: JSON.stringify({ issuedAt, ...(verifiedSignup ? {verifiedSignup: true} : {}) }),
   }));
-  return response.ok;
+  if (!response.ok) return null;
+  return {welcomeEligible: (await response.json()).welcomeEligible === true};
+}
+
+export async function ensureEmailAccount(env, config, session, issuedAt) {
+  return Boolean(await prepareEmailAccount(env, config, session, issuedAt, false));
 }
 
 /** Return null for another route. Call only after the outer Worker verifies the session. */

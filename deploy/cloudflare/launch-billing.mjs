@@ -4,7 +4,7 @@ import { launchCommerceNamespace, stripeTestRealm, cancelCheckout, listCommerceR
 import { APP_ORIGIN } from "./public-auth.mjs";
 import { launchUsageConfigured } from "./launch-usage.mjs";
 import { analysisConfigured } from "./scene-analysis.mjs";
-import { LAUNCH_PLANS, MONTHLY_PERIOD } from "./launch-plans.mjs";
+import { LAUNCH_PLANS, MAX_MONTHLY_GRANT, MONTHLY_PERIOD } from "./launch-plans.mjs";
 import { stripeCancelUrl, stripeCheckout, stripeConfigured, stripeIdentifier, stripePendingCheckout } from "./stripe-billing.mjs";
 
 export const BILLING_API = "/api/billing";
@@ -60,8 +60,12 @@ function catalog(env) {
       if (!planId.test(id) || checked.has(id) || typeof name !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9 .-]{1,58}$/u.test(name) ||
           currency !== "USD" || !Number.isSafeInteger(amountMinor) || amountMinor < 100 || amountMinor > 100_000 ||
           !Number.isSafeInteger(credits) || credits < 1 || credits > 100_000_000_000 ||
-          !["one-time", "monthly"].includes(kind) || kind === "monthly" && credits !== 2_000_000_000) return null;
+          !["one-time", "monthly"].includes(kind) || kind === "monthly" && credits > MAX_MONTHLY_GRANT) return null;
       checked.set(id, {id, name, currency, amountMinor, credits, kind, ...(kind === "monthly" ? {rebillAmountMinor: amountMinor} : {})});
+    }
+    const readerLimit = Number(env.LAUNCH_AI_MONTHLY_CAP_NANO_USD ?? MAX_MONTHLY_GRANT);
+    for (const plan of checked.values()) {
+      if (plan.kind === "monthly" && plan.credits > readerLimit) checked.delete(plan.id);
     }
     return checked;
   } catch { return null; }
@@ -388,7 +392,11 @@ export async function handleBillingAdmin(request, env, session, reverify) {
   if (pathname === reconciliationPath || pathname === reconciliationCsvPath) return reconciliation(request, env, url);
   if (search) return json({error: "Use the billing administration controls."}, 400);
   if (request.method === "GET" && pathname === BILLING_ADMIN_API) {
-    return listCommerceRecords(launchCommerceNamespace(env));
+    const records = await listCommerceRecords(launchCommerceNamespace(env));
+    if (!records.ok) return records;
+    return Response.json({...await records.json(), checkout: {
+      sandbox: stripeTestRealm(env), enabled: launchBillingAvailable(env),
+    }}, {headers: {"Cache-Control": "no-store"}});
   }
   const apply = new Map([[`${BILLING_ADMIN_API}/promotion`, savePromotion], [`${BILLING_ADMIN_API}/affiliate`, saveAffiliate]]).get(pathname);
   if (request.method !== "POST" || !apply) return json({error: "Not found."}, 404);
