@@ -111,8 +111,16 @@ export function mountSignupPage({document, window, request = (action, body) => r
     for (const action of actions) action.disabled = busy;
     resend.disabled = resetResend.disabled = busy || !canResend;
   }
-  function show(nextView, message = "") {
+  function hidePasswords() {
     for (const [button, field, description] of passwordFields) setVisibility(button, field, description, false);
+    resetPasswords.hide();
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) hidePasswords();
+  });
+  window.addEventListener("pagehide", hidePasswords);
+  function show(nextView, message = "") {
+    hidePasswords();
     clearMismatch();
     for (const field of passwordHints.keys()) {
       if (field.ariaInvalid === "true") passwordFeedback(field);
@@ -133,6 +141,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
   }
   async function perform(message, operation, onError) {
     if (busy) return;
+    hidePasswords();
     busy = true; report(message); render();
     try { await operation(); }
     catch (error) {

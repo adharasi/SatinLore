@@ -321,7 +321,7 @@
       <label for="public-email">Email address</label><input id="public-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
       <label for="public-password">Password</label>
       <div class="reader-password">
-        <input id="public-password" name="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" aria-describedby="public-account-status" required>
+        <input id="public-password" name="password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="public-account-status" required>
         <button id="login-show-password" class="quiet-control" type="button" aria-controls="public-password" aria-label="Show password" hidden>Show</button>
       </div>
       <label class="public-account-check"><input id="public-remember" type="checkbox"> Keep me signed in for 30 days</label>
@@ -335,10 +335,10 @@
     </form>
     <form id="public-reset-form" hidden>
       <label for="public-reset-code">Six-digit code</label><input id="public-reset-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="32" aria-describedby="public-account-status" title="Enter the six digits from your email." required>
-      <label for="public-reset-password">New password</label><input id="public-reset-password" name="password" type="password" autocomplete="new-password" aria-describedby="public-reset-password-help" required>
+      <label for="public-reset-password">New password</label><input id="public-reset-password" name="password" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="public-reset-password-help" required>
       <p id="public-reset-password-help" class="note">Use at least 15 characters.</p>
       <label for="public-reset-confirm-password">Confirm new password</label>
-      <input id="public-reset-confirm-password" name="confirm-password" type="password" autocomplete="new-password" aria-describedby="public-reset-match-error" required>
+      <input id="public-reset-confirm-password" name="confirm-password" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="public-reset-match-error" required>
       <p id="public-reset-match-error" class="note" role="status" data-error hidden></p>
       <button id="public-reset-show-password" class="quiet-control" type="button" aria-controls="public-reset-password public-reset-confirm-password" aria-pressed="false" hidden>Show new passwords</button>
       <div class="dialog-actions"><button id="public-reset" type="submit" class="primary">Reset password</button></div>
@@ -353,14 +353,14 @@
     </div>
     <form id="public-change-password-form" hidden>
       <label for="public-current-password">Current password</label>
-      <input id="public-current-password" name="current-password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required>
+      <input id="public-current-password" name="current-password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
       <button id="public-show-current" class="quiet-control" type="button" aria-controls="public-current-password" aria-label="Show current password" hidden>Show</button>
       <label for="public-new-password">New password</label>
-      <input id="public-new-password" name="new-password" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="public-new-password-help" required>
+      <input id="public-new-password" name="new-password" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="public-new-password-help" required>
       <button id="public-show-new" class="quiet-control" type="button" aria-controls="public-new-password" aria-label="Show new password" hidden>Show</button>
       <p id="public-new-password-help" class="note">Use at least 15 characters.</p>
       <label for="public-change-confirm-password">Confirm new password</label>
-      <input id="public-change-confirm-password" name="confirm-password" type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="public-change-match-error" required>
+      <input id="public-change-confirm-password" name="confirm-password" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="public-change-match-error" required>
       <button id="public-show-change-confirm" class="quiet-control" type="button" aria-controls="public-change-confirm-password" aria-label="Show password confirmation" hidden>Show</button>
       <p id="public-change-match-error" class="note" role="status" hidden></p>
       <div class="dialog-actions"><button id="public-change-password-back" type="button" class="quiet-control">Cancel</button><button id="public-change-password" type="submit" class="primary">Change password</button></div>
