@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { appPath } from "../app/static/access.mjs";
+import { appBasePath, appPath } from "../app/static/access.mjs";
 
 async function guestBilling({preview = false, search = ""} = {}) {
   const billing = (await readFile(new URL("../app/static/billing.mjs", import.meta.url), "utf8"))
@@ -22,15 +22,21 @@ async function guestBilling({preview = false, search = ""} = {}) {
     AbortSignal,
     document,
     window: { location: { href: `https://app.satinlore.com${preview ? "/beta" : ""}/billing${search}` }, addEventListener() {} },
+    appBasePath: () => appBasePath(document),
     appPath: path => appPath(path, document),
     appFetch: async (path, options) => {
       calls.push({path: appPath(path, document), options});
       return {ok: true, json: async () => ({authenticated: false})};
     },
   };
-  const providerUrl = await runInNewContext(`(async () => {${billing}\nreturn providerUrl;})()`, context);
-  return {nodes, calls, providerUrl};
+  const result = await runInNewContext(`(async () => {${billing}\nreturn {providerUrl, billingReadApi};})()`, context);
+  return {nodes, calls, ...result};
 }
+
+test("only public reader billing reads use the account API", async () => {
+  assert.equal((await guestBilling()).billingReadApi, "/api/account/billing");
+  assert.equal((await guestBilling({preview: true})).billingReadApi, "/api/billing");
+});
 
 test("billing opens only matching hosted payment pages and preserves Stripe Checkout's session fragment", async () => {
   const {providerUrl} = await guestBilling();

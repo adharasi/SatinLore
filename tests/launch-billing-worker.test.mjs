@@ -210,7 +210,7 @@ test("billing requires the configured app host, launch flags and an unexpired re
     { id: "plus-top-up", name: "Plus Top-up", kind: "one-time", currency: "USD", amountMinor: 949, credits: 2_000_000_000 },
     { id: "stock-up", name: "Stock-up", kind: "one-time", currency: "USD", amountMinor: 1799, credits: 4_000_000_000 },
   ]);
-  for (const flag of ["LAUNCH_BILLING_ENABLED", "LAUNCH_BILLING_POSTBACK_ENABLED", "LAUNCH_AI_COST_METERING_ENABLED"]) {
+  for (const flag of ["LAUNCH_BILLING_POSTBACK_ENABLED", "LAUNCH_AI_COST_METERING_ENABLED"]) {
     await json(request(plans, { cookie: owner, flags: { [flag]: "false" } }), 503);
   }
   await json(request(plans, { cookie: owner, flags: { OPENAI_API_KEY: undefined } }), 503);
@@ -222,6 +222,39 @@ test("billing requires the configured app host, launch flags and an unexpired re
   } })).status, 404);
   assert.equal((await request(BILLING_POSTBACK, { host: beta })).status, 404);
   assert.equal((await request(BILLING_POSTBACK, { flags: { LAUNCH_BILLING_POSTBACK_ENABLED: "false" } })).status, 404);
+});
+
+test("public billing reads retain the reader session and canonical response", async t => {
+  const {request, owner, expired} = fixture(t);
+  for (const resource of ["plans", "subscription"]) {
+    const alias = `/api/account/billing/${resource}`;
+    const canonical = `${BILLING_API}/${resource}`;
+    await json(request(alias), 401);
+    await json(request(alias, {cookie: expired}), 401);
+    assert.deepEqual(await json(request(alias, {cookie: owner})), await json(request(canonical, {cookie: owner})));
+    const unsupported = await request(alias, {cookie: owner, method: "POST"});
+    assert.equal(unsupported.status, 405);
+    assert.equal(unsupported.headers.get("Allow"), "GET");
+  }
+  await json(request("/api/account/billing/checkout", {cookie: owner, body: checkoutForm()}), 405);
+});
+
+test("the public catalogue is read-only while sales are paused", async t => {
+  const {request, owner: cookie} = fixture(t);
+  const flags = {LAUNCH_BILLING_ENABLED: "false", LAUNCH_BILLING_POSTBACK_ENABLED: "false",
+    OPENAI_API_KEY: undefined, VEROTEL_SIGNATURE_KEY: undefined, LAUNCH_PAYMENT_PROVIDER: "stripe"};
+  const canonical = `${BILLING_API}/plans`;
+  const alias = "/api/account/billing/plans";
+  const {plans} = await json(request(canonical, {cookie}));
+  for (const path of [canonical, alias]) {
+    await json(request(path, {flags}), 401);
+    assert.deepEqual(await json(request(path, {flags, cookie})), {plans, purchasesAvailable: false});
+    await json(request(path, {flags: {...flags, LAUNCH_PLAN_CATALOG: "invalid"}, cookie}), 503);
+  }
+  const betaCookie = cookie.replace("__Host-satinlore-reader", "__Secure-satinlore-beta-reader");
+  await json(request(canonical, {cookie: betaCookie, flags: {...flags, BETA_PREVIEW_PREFIX: "/beta"}}), 503);
+  await json(request(`${BILLING_API}/quote`, {cookie, flags, body: quoteForm()}), 503);
+  await json(request(`${BILLING_API}/checkout`, {cookie, flags, body: checkoutForm()}), 503);
 });
 
 test("only founder Access can manage a promotion and checkout rechecks an owner’s quote", async t => {
@@ -489,6 +522,10 @@ test("monthly checkout grants one paid period at a time and waits for Verotel to
   await accept(initial);
   await accept(initial);
   assert.equal((await request(postback({ ...initial, referenceID: otherOrder.id }))).status, 409);
+  assert.deepEqual((await json(request("/api/account/billing/subscription", {cookie: owner}))).subscription, await subscription());
+  const otherSubscription = (await json(request("/api/account/billing/subscription", {cookie: other}))).subscription;
+  assert.deepEqual(otherSubscription, await subscription(other));
+  assert.notEqual(otherSubscription?.id, id);
   assert.deepEqual(await subscription(), { id, status: "active", planId: monthly.id, currency: "USD", rebillAmountMinor: 999,
     paidThrough: endOfFirstPeriod, renews: true });
   assert.equal((await subscription(other)).status, "expired");

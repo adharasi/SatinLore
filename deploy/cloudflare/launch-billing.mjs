@@ -244,11 +244,18 @@ export async function handleBilling(request, env, {config, session, reverify, bi
       if ([...searchParams].length !== 1 || !orderId.test(id ?? "")) return json({error: "Choose a valid order."}, 400);
       return await publicResult(await readCheckout(namespace, {subject, id}));
     }
-    if (!launchBillingAvailable(env)) return json({error: "Purchases are currently unavailable."}, 503);
-    const plans = catalog(env);
+    const purchasesOpen = launchBillingAvailable(env);
     if (pathname === `${BILLING_API}/plans` && request.method === "GET" && !search) {
-      return json({plans: [...plans.values()], ...(stripe ? {provider: "stripe"} : {})});
+      const readOnly = !env.BETA_PREVIEW_PREFIX && env.PUBLIC_READER_ENABLED === "true" &&
+        env.LAUNCH_BILLING_ENABLED !== "true" && launchUsageConfigured(env);
+      const visiblePlans = (purchasesOpen || readOnly) && catalog(env);
+      if (visiblePlans) {
+        const availability = purchasesOpen ? (stripe ? {provider: "stripe"} : {}) : {purchasesAvailable: false};
+        return json({plans: [...visiblePlans.values()], ...availability});
+      }
     }
+    if (!purchasesOpen) return json({error: "Purchases are currently unavailable."}, 503);
+    const plans = catalog(env);
     const quote = pathname === `${BILLING_API}/quote`;
     if (!quote && pathname !== `${BILLING_API}/checkout`) return json({error: "Not found."}, 404);
     if (request.method !== "POST" || search) return json({error: "Use the plans form to continue."}, 405);

@@ -32,6 +32,10 @@ const ALPHA_ADMIN_ASSETS = new Set(["/alpha/static/alpha-admin.mjs", "/alpha/sta
 const BETA_ADMIN_PATHS = new Set(["/admin", "/admin/", "/beta-admin.html", "/static/beta-admin.mjs", "/static/beta-admin.css"]);
 const APP_BETA_PATH = "/beta";
 const BETA_ONLY_ASSETS = new Set(BETA_ONLY_ASSET_PATHS);
+const PUBLIC_ACCOUNT_BILLING_READS = new Map([
+  ["/api/account/billing/plans", `${BILLING_API}/plans`],
+  ["/api/account/billing/subscription", `${BILLING_API}/subscription`],
+]);
 const PUBLIC_DOCUMENTS = new Set(["/index.html", "/help.html", "/feedback.html", "/signup.html"]);
 const launchUsageEnabled = env => env[LAUNCH_COST_METERING_FLAG] === "true";
 const LAUNCH_ADMIN_DOCUMENTS = new Map([["/billing-admin", "/billing-admin.html"], ["/billing-admin.html", "/billing-admin.html"],
@@ -407,8 +411,19 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
       if (publicAuth && url.pathname === LAUNCH_USAGE_PATH) {
         return finish(await handleLaunchUsage(request, env, {config, session}));
       }
-      if (publicAuth && url.pathname.startsWith(`${BILLING_API}/`)) {
-        return finish(await handleBilling(request, env, {config, session, reverify, billingFetcher}));
+      const billingRead = !env.BETA_PREVIEW_PREFIX && PUBLIC_ACCOUNT_BILLING_READS.get(url.pathname);
+      if (publicAuth && (billingRead || url.pathname.startsWith(`${BILLING_API}/`))) {
+        let billingRequest = request;
+        if (billingRead) {
+          if (request.method !== "GET") {
+            const response = json({error: "Use GET to view your billing information."}, 405);
+            response.headers.set("Allow", "GET");
+            return finish(response);
+          }
+          url.pathname = billingRead;
+          billingRequest = new Request(url, request);
+        }
+        return finish(await handleBilling(billingRequest, env, {config, session, reverify, billingFetcher}));
       }
       if (decisionsBenchmark || wholeStoryStudy || corpusStudy || lunaCorpus) {
         const context = { config, session, analysisFetcher, reverify };

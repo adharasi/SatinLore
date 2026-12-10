@@ -31,7 +31,11 @@ const compiled = await build({stdin: {resolveDir: fileURLToPath(new URL("../", i
   import {createLocalJWKSet} from "jose";
   import {createPrivateAppWorker} from "./deploy/cloudflare/worker.mjs";
   export {PublicReaderAuth, ReaderAccount, SatinLoreCommerce, LaunchUsage, SceneAnalysisBudget} from "./deploy/cloudflare/worker.mjs";
-  export default createPrivateAppWorker({keyResolver: createLocalJWKSet({keys:[${JSON.stringify(jwk)}]})});`},
+  const worker = createPrivateAppWorker({keyResolver: createLocalJWKSet({keys:[${JSON.stringify(jwk)}]})});
+  export default {fetch(request, env, ctx) {
+    const bindings = request.headers.get("X-Fixture-Purchases") === "paused" ? {...env, LAUNCH_BILLING_ENABLED: "false"} : env;
+    return worker.fetch(request, bindings, ctx);
+  }};`},
   bundle: true, format: "esm", write: false, external: ["node:crypto"]});
 const stores = {PUBLIC_READER_AUTH: "PublicReaderAuth", READER_ACCOUNTS: "ReaderAccount",
   COMMERCE: "SatinLoreCommerce", LAUNCH_USAGE: "LaunchUsage", SCENE_ANALYSIS_BUDGET: "SceneAnalysisBudget"};
@@ -259,6 +263,17 @@ try {
   await expect(page.getByRole("button", {name: "Cancel renewal"})).toBeHidden();
   await expect(page.locator("#credit-remaining")).toHaveText("349.98");
   await expect(monthlyOption).toBeDisabled();
+  await page.context().setExtraHTTPHeaders({"X-Fixture-Purchases": "paused"});
+  await page.goto(`${app}/billing`);
+  await expect(page.locator("#checkout-note")).toHaveText("Purchases are not open yet.");
+  await expect(page.locator("#monthly-options .billing-option")).toHaveCount(3);
+  await expect(page.locator("#top-up-options .billing-option")).toHaveCount(3);
+  await expect(page.locator("#monthly-options")).toContainText("$9.99 / month");
+  await expect(page.locator("#top-up-options")).toContainText("400 credits");
+  await expect(page.locator("#subscription-status")).toHaveText("Renewal canceled");
+  await expect(page.locator("#credit-remaining")).toHaveText("349.98");
+  await expect(page.locator("#plans-section input:visible, #plans-section button:visible")).toHaveCount(0);
+  await page.context().setExtraHTTPHeaders({});
   await page.getByRole("link", {name: "Back to the reader"}).click();
   await expect(page.locator("#public-account")).toBeVisible();
   const onboarding = page.locator("#experience-dialog");

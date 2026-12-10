@@ -49,11 +49,12 @@
     </section>
     <button type="button" id="refresh-usage" hidden>Refresh usage</button>
     <section id="plans-section" hidden aria-labelledby="plans-heading">
-      <h2 id="plans-heading">Get AI credits</h2>
+      <h2 id="plans-heading">AI credit plans</h2>
+      <p class="billing-note" id="checkout-note"></p>
       <p>One credit covers $0.01 of AI analysis. Monthly credits are used first and expire when the paid period ends. All credits count towards the monthly usage limit shown above.</p>
       <form id="plan-form">
         <fieldset class="billing-options">
-          <legend>Choose a plan or credit pack</legend>
+          <legend id="plans-legend">Plans and credit packs</legend>
           <div id="monthly-plans" class="billing-option-group" hidden>
             <h3>Monthly subscriptions</h3>
             <div id="monthly-options" class="billing-option-list"></div>
@@ -61,7 +62,7 @@
           </div>
           <div id="top-up-plans" class="billing-option-group" hidden>
             <h3>One-time credit packs</h3>
-            <p>Buy a pack with or without a subscription. These credits carry over.</p>
+            <p>These credits carry over and can be used with or without a subscription.</p>
             <div id="top-up-options" class="billing-option-list"></div>
           </div>
         </fieldset>
@@ -76,7 +77,6 @@
         </div>
         <p id="quote-status" role="status"></p>
       </form>
-      <p class="billing-note" id="checkout-note">Credits appear after your payment is confirmed.</p>
     </section>
   </main>
 </body>
