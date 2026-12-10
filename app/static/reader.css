@@ -100,6 +100,20 @@ button,input,textarea,select{border-radius:6px}
 #public-account-session:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr);position:static;margin:0;padding:12px 0 0}
 #public-account-session :is(a,button){display:flex;align-items:center;gap:6px;justify-content:flex-start;width:100%;min-height:44px;text-decoration:none;border:1px solid var(--separator);border-radius:8px;font-size:.875rem;padding:10px 14px}
 #public-account-session :is(a,button):hover{background:var(--selection)}
+#public-change-password-form:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:4px}
+#public-change-password-form :is(label,p,.dialog-actions){grid-column:1/-1}
+#public-change-password-form>input{min-width:0;margin:0 0 .5rem;font-size:1rem}
+#public-change-password-form>button{align-self:start;color:var(--action);min-width:4rem;min-height:44px}
+#public-change-password-form .dialog-actions{position:static}
+#public-change-match-error{color:var(--stop)}
+@media(max-width:375px),(max-height:660px){
+  #public-account-dialog:has(#public-change-password-form:not([hidden])){padding:14px}
+  #public-account-dialog:has(#public-change-password-form:not([hidden])) .dialog-heading h2{font-size:1.35rem;margin:8px 0}
+  #public-change-password-form label{margin-bottom:4px}
+  #public-change-password-form p,#public-account-dialog:has(#public-change-password-form:not([hidden])) #public-account-intro{margin-bottom:10px}
+  #public-change-password-form .dialog-actions{margin:0;padding:10px 0 0}
+  #public-change-password-form .dialog-actions button{font-size:.875rem;padding-inline:10px}
+}
 #public-credit-balance{font:1.125rem/1.4 var(--serif);color:var(--text);margin:0 0 6px}
 #session-only{color:var(--stop)}
 #open-account-welcome{margin-top:10px;min-height:44px;border:1px solid var(--separator)}

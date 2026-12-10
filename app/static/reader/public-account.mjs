@@ -112,6 +112,31 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
   prepareCodeEntry(resetCode, status);
   const changePasswordForm = node('public-change-password-form');
   const currentPassword = node('public-current-password'), newPassword = node('public-new-password');
+  const confirmPassword = node('public-change-confirm-password'), matchError = node('public-change-match-error');
+  const fields = [
+    [currentPassword, node('public-show-current'), 'current password'],
+    [newPassword, node('public-show-new'), 'new password'],
+    [confirmPassword, node('public-show-change-confirm'), 'password confirmation'],
+  ];
+  function setVisible([field, button, label], visible) {
+    field.type = visible ? 'text' : 'password';
+    button.textContent = visible ? 'Hide' : 'Show';
+    button.setAttribute('aria-label', button.textContent + ' ' + label);
+  }
+  function clearMismatch() {
+    confirmPassword.ariaInvalid = 'false';
+    matchError.hidden = true;
+    matchError.textContent = '';
+  }
+  if (changePasswordForm) for (const entry of fields) {
+    const [field, button] = entry;
+    button.hidden = false;
+    button.addEventListener('click', () => setVisible(entry, field.type !== 'text'));
+    field.addEventListener('input', () => {
+      if (field !== currentPassword) clearMismatch();
+      if (!busy) status.textContent = '';
+    });
+  }
   const trigger = node('public-account');
   const resendButton = node('public-resend-reset');
   const views = {
@@ -162,8 +187,12 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
   }
   function resetPasswordManagement() {
     managingPassword = false;
-    if (currentPassword) currentPassword.value = '';
-    if (newPassword) newPassword.value = '';
+    if (!changePasswordForm) return;
+    for (const entry of fields) {
+      entry[0].value = '';
+      setVisible(entry, false);
+    }
+    clearMismatch();
   }
   function showView(name, inputEmail = '', message = '') {
     password.value = '';
@@ -272,11 +301,21 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
   submit('public-change-password-form', () => {
     if (!session || !managingPassword || !currentPassword.value) return;
     const current = currentPassword.value, password = newPassword.value;
+    clearMismatch();
+    status.textContent = '';
     const problem = passwordError(password);
     if (problem) { status.textContent = problem; newPassword.focus(); return; }
     if (current.normalize('NFC') === password.normalize('NFC')) {
       status.textContent = 'Choose a password different from your current password.'; newPassword.focus(); return;
     }
+    if (confirmPassword.value.normalize('NFC') !== password.normalize('NFC')) {
+      confirmPassword.ariaInvalid = 'true';
+      matchError.hidden = false;
+      matchError.textContent = 'Your passwords don’t match. Try again.';
+      confirmPassword.focus();
+      return;
+    }
+    for (const entry of fields) setVisible(entry, false);
     return signOut(async () => {
       const value = await request('change-password', {currentPassword: current, password});
       if (value?.changed !== true) throw new Error();

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <title>SatinLore · help and privacy</title>
+  <title>Reader help | SatinLore</title>
   <script src="/static/appearance.js"></script>
   <link rel="stylesheet" href="/static/theme.css">
   <link rel="stylesheet" href="/static/help.css">
@@ -26,19 +26,20 @@
   <main id="help-main" class="help-main" tabindex="-1">
     <h1>Reader help</h1>
     <nav class="help-topics" aria-label="Jump to a topic">
-      <a href="#quick-start">Getting started</a><a href="#library-help">Saved stories</a>
+      <a href="#quick-start">Getting started</a><a href="#import-help">Adding stories</a>
+      <a href="#library-help">Saved stories</a><a href="#recovery">Troubleshooting</a>
       <a href="#toy-help">Toy connection</a><a href="#controls-help">Reading controls</a>
       <a href="#privacy-help">Privacy</a>
     </nav>
     <section class="help-card" aria-labelledby="quick-start">
       <h2 id="quick-start">Start reading</h2>
-      <p id="help-sign-in-instructions" hidden>Sign in to open the reader. For a new account, enter the six-digit code from your email within 10 minutes. If it expires, request another code on the same page.</p>
+      <p id="help-sign-in-instructions" hidden>Sign in to open the reader. If you’re creating an account, enter the six-digit code we email you within 10 minutes, then sign in. If it hasn’t arrived after a minute, check your spam folder or choose <strong>Resend code</strong>.</p>
       <ol>
-        <li>Choose <strong>Add a story</strong>, then write, paste or add a story from your device.</li>
-        <li>Choose <strong>Read story</strong>. SatinLore follows the pace of each scene as you read.</li>
-        <li>To use a connected toy, choose <strong>Start</strong> and confirm your maximum. Use <strong>− / +</strong> to adjust a section.</li>
+        <li>Choose <strong>Add a story</strong>, then write or paste your story.</li>
+        <li>Choose <strong>Read story</strong> to start reading.</li>
+        <li>To use a connected toy, choose <strong>Start</strong> and confirm your maximum. Use <strong>− / +</strong> to adjust a section. Choose Pause or Stop at any time.</li>
       </ol>
-      <p class="note">Choose Pause or Stop at any time. Stop keeps your story open.</p>
+      <p class="note">Already have a file or link? <a href="#import-help">See how to open it</a>.</p>
     </section>
     <section class="help-card" aria-labelledby="toy-help">
       <h2 id="toy-help">Connect your toy</h2>
@@ -51,25 +52,38 @@
     </section>
     <section class="help-card" aria-labelledby="import-help">
       <h2 id="import-help">Add a story from a link or device</h2>
-      <p>For AO3, choose <strong>Add from link</strong>, paste a public work or chapter link and choose <strong>Check link</strong>. A work link adds the whole story. A chapter link adds just that chapter.</p>
-      <p>If the link fails, download the HTML version on AO3 and choose <strong>Open file</strong> to add it. You can also add a TXT file. Links to Literotica and other supported sites open the original page. Use text you own or have permission to analyse.</p>
-      <p class="note">SatinLore fetches the public AO3 link without your AO3 login. Text you paste or add from your device stays there unless you choose account saving or contextual Nocturne.</p>
+      <p>For AO3, choose <strong>Add from link</strong>, paste a public work or chapter link and choose <strong>Open story</strong>. A work link adds the whole story. A chapter link adds just that chapter.</p>
+      <p>If the link fails, download the HTML version on AO3 and choose <strong>Open file</strong>. You can also open a plain text file. For other sites, copy and paste a story you have permission to use.</p>
+      <p class="note">SatinLore fetches the public AO3 link without your AO3 login. Text you paste or open from a file stays on this device unless you save it to your account or turn on contextual Nocturne.</p>
     </section>
-    <section class="help-card" aria-labelledby="recovery"><h2 id="recovery">If playback is unavailable</h2><dl><dt>Start is unavailable</dt><dd>Read the message beside Start. You may need to open a story, wait for suggestions, pair your toy or check your sign-in.</dd><dt>Another tab is playing</dt><dd>Stop playback in the other tab, then return here and choose Start. A single browser session plays at a time.</dd><dt>Your sign-in cannot be checked</dt><dd>Choose Check sign-in again. If a new login is needed, save any session-only story before reloading. Your readable text stays on the page while playback is paused.</dd><dt>Disconnected or interrupted</dt><dd>Reconnect when ready, then confirm Start. Returning to a tab or changing a setting never starts a movement automatically.</dd><dt>A save or backup fails</dt><dd>Keep this tab open. Your in-memory story is still readable. Retry saving or download a backup before closing it.</dd></dl></section>
+    <section class="help-card" aria-labelledby="recovery">
+      <h2 id="recovery">Troubleshooting</h2>
+      <dl>
+        <dt id="help-reader-locked" hidden>The reader is locked</dt>
+        <dd id="help-reader-locked-info" hidden>Keep the reader tab open. Choose <strong>Sign in</strong> and use the same account. If you’ve already signed in elsewhere, choose <strong>Check again</strong>. Reloading or closing the tab clears unsaved stories.</dd>
+        <dt id="help-preview-access" hidden>Your sign-in cannot be checked</dt>
+        <dd id="help-preview-access-info" hidden>Choose <strong>Check sign-in again</strong>. If you need to reload, save any unsaved stories first.</dd>
+        <dt>A save or backup fails</dt><dd>Keep the tab open. Try saving again or download a backup before closing the tab.</dd>
+        <dt>Start is unavailable</dt><dd>Read the message beside Start. You may need to open a story, wait for suggestions or pair your toy.</dd>
+        <dt>Another tab is playing</dt><dd>Stop playback in the other tab, then return here and choose Start.</dd>
+        <dt>Disconnected or interrupted</dt><dd>Reconnect when ready, then confirm Start. Returning to a tab or changing a setting never starts a movement automatically.</dd>
+      </dl>
+    </section>
     <section class="help-card" aria-labelledby="library-help">
       <h2 id="library-help">Save and find your stories</h2>
-      <p>Search your library by title or choose an open story tab. Switching stories pauses playback. To delete a saved story, choose <strong>Remove saved copy</strong> and check the confirmation.</p>
+      <p>Search your library by title or choose an open story tab. Switching stories pauses playback. Choose where to save each story before you close or reload the tab.</p>
       <dl>
-        <dt>Not saved</dt><dd>The default keeps the story in this tab until you close it.</dd>
+        <dt>Not saved</dt><dd>New stories stay in this tab. Closing or reloading it clears them.</dd>
         <dt>Save on this browser</dt><dd>Your story, corrections and position stay in this browser profile. Anyone using that profile may see them. Clearing browser data can remove them.</dd>
-        <dt>Save to my account</dt><dd>Open saved stories on your other devices. If your library fails to load, choose <strong>Try again</strong> before closing the tab.</dd>
+        <dt id="help-account-save" hidden>Save to my account</dt><dd id="help-account-save-info" hidden>Sign in on another device to open your saved stories. If your library won’t load, choose <strong>Try again</strong> before closing the tab.</dd>
       </dl>
+      <p>In <strong>Reading controls</strong>, open <strong>Advanced</strong>. Choose <strong>Remove saved copy</strong> to keep reading in this tab after removing the saved version. Choose <strong>Delete story</strong> to remove it from the tab too. Both ask you to confirm.</p>
       <details><summary>Organise or edit a story</summary>
-        <p>Choose <strong>New Shelf</strong> in the library, then <strong>Move current story here</strong>. You can also choose a shelf in <strong>Story settings</strong>. Removing a shelf moves its stories to Unfiled.</p>
+        <p>Choose <strong>New shelf</strong> in the library, then <strong>Move current story here</strong>. You can also choose a shelf in <strong>Story settings</strong>. Removing a shelf moves its stories to Unfiled.</p>
         <p>To make changes, choose <strong>Edit text as a copy</strong> in Advanced. The copy opens for this visit. Save it separately to keep your edits.</p>
       </details>
       <details><summary>Back up and restore stories</summary>
-        <p>Open <strong>Settings</strong> and choose <strong>Import &amp; backup</strong>. A browser library backup includes stories stored here and open session-only stories. Back up account stories individually. Downloads contain story text, so keep them private.</p>
+        <p>Open <strong>Settings</strong> and choose <strong>Import &amp; backup</strong>. A browser backup includes stories saved in this browser and unsaved stories open in this tab. <span id="help-account-backup" hidden>Back up account stories individually.</span> Downloads contain story text, so keep them private.</p>
         <p>Restored copies open paused in Unfiled. Duplicate titles get a label. Save each copy to keep it. Shelves stay in this browser. Temporary levels and playback permissions reset.</p>
       </details>
     </section>
@@ -87,7 +101,7 @@
       <p>Loom analyses your story on this device. Optional contextual Nocturne is explained below. Drafts stay in the open tab until you choose where to save them. Browser-saved stories are available in this browser profile. Toy commands never include your story.</p>
       <div id="help-public-account" hidden>
         <p><strong>Save to my account</strong> keeps a selected story, its details, corrections and progress for other devices. Account changes show Saving until the service confirms them. This tab can remember the latest section of an account story if you reload before its progress finishes saving.</p>
-        <p>Use your email and password to sign in. Choose <strong>Forgot your password?</strong> on the sign-in page to request a reset code. SatinLore stores a protected password hash. Amazon SES delivers verification and reset codes. Cloudflare hosts the reader and account library. The sign-in cookie lasts up to 12 hours, or up to 30 days when you choose Keep me signed in. Reading preferences and toy presets can sync through your account.</p>
+        <p>Use your email and password to sign in. Choose <strong>Forgot password?</strong> on the sign-in page to request a reset code. SatinLore stores a protected password hash. Amazon SES delivers verification and reset codes. Cloudflare hosts the reader and account library. The sign-in cookie lasts up to 12 hours, or up to 30 days when you choose Keep me signed in. Reading preferences and toy presets can sync through your account.</p>
         <p>Deleting your account removes your password sign-in, profile, account stories and progress, reading preferences and toy presets, and signs you out on all devices. Stories saved in this browser stay here. Manage submitted feedback separately on the Feedback page. Cloudflare recovery history may temporarily retain earlier account copies.</p>
       </div>
       <p id="help-private-account" hidden>In this private preview, Cloudflare Access handles sign-in and toy presets can sync through your preview account. Stories saved on this browser stay in this browser. Removing the preview profile and presets is separate from signing out, browser-story deletion, submitted feedback and any separately consented beta recording.</p>
