@@ -64,6 +64,7 @@ let openedFirstStory = false;
 let tabSignature = "";
 let activeId = null;
 let draftReturnStoryId = null;
+let draftInUse = false;
 let paragraphNodes = [];
 let activeNode = null;
 let reviewNodes = new Map();
@@ -1152,6 +1153,7 @@ function selectStory(id, {focusReader = isNarrow()} = {}) {
   const story = stories.find(value => value.id === id);
   if (!story || story.deleting || libraryMutation) return;
   draftReturnStoryId = null;
+  draftInUse = false;
   if (setupFlow?.snapshot().phase === "reading") setupFlow.cancel();
   cancelImport();
   if (isNarrow()) for (const panel of ["library", "settings"]) setPanel(panel, false, {restore: false});
@@ -1431,6 +1433,7 @@ async function prepareText(read) {
 
 function openDraft() {
   if (libraryLoading || libraryMutation) return;
+  draftInUse = true;
   draftReturnStoryId = activeId ?? draftReturnStoryId;
   if (setupFlow?.snapshot().active) setupFlow.cancel();
   cancelImport(); closeDialogs(); pause("New story. Write or paste below.");
@@ -1766,6 +1769,7 @@ function exportStories(records, filename, status = "library-transfer-status") {
   catch (error) { text(status, error.message); }
 }
 $("new-story").addEventListener("click", openDraft);
+$("empty-workspace").addEventListener("focusin", () => { draftInUse = true; });
 $("draft-return").addEventListener("click", () => selectStory(draftReturnStoryId, {focusReader: true}));
 $("empty-new-story").addEventListener("click", openNewStory);
 $("draft-paste").addEventListener("click", () => $("draft-story").focus());
@@ -2335,7 +2339,7 @@ function loadAccountLibrary() {
       accountExperience = snapshot.preferences?.experience ?? null;
       applyReadingDefaults(currentExperience());
       text("reader-preferences-note", snapshot.preferences ? "Your saved account settings are in use." : "Changes to these settings will be saved to your account.");
-      if (!activeId && stories.length) selectStory(stories[0].id);
+      if (!activeId && !draftInUse && stories.length) selectStory(stories[0].id);
       else { display(); renderLibrary(); }
       return snapshot.owner;
     } catch {
@@ -2400,7 +2404,7 @@ async function offerExperience(continuation = null) {
   }
   const owner = await loadAccountLibrary();
   if (!owner || !publicSignedIn || owner !== accountLibrary.owner || accountExperience || offeredExperience.has(owner) ||
-      document.hidden || anyDialog()) { continuation?.(); return; }
+      (!continuation && draftInUse) || document.hidden || anyDialog()) { continuation?.(); return; }
   const key = storageKey(`satinlore.device-setup-deferred.${owner}`);
   let deferred = false;
   try { deferred = window.localStorage.getItem(key) === "1"; }
