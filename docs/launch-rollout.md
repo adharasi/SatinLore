@@ -27,7 +27,7 @@ A credit represents $0.01 of measured Luna API spend. The meter counts actual bi
 | Plus top-up | $9.49 once | 200 | $4.75 | $2.00 |
 | Stock-up top-up | $17.99 once | 400 | $4.50 | $4.00 |
 
-All prices are USD. Any signed-in, verified account can buy a pack while purchases are open. Packs carry over. Subscription credits are spent first, expire at the end of each paid period, and renew only upon a confirmed payment. Existing $9.99/200-credit orders keep the grant stored when they checked out, including renewals and refund adjustments. The new $9.99 plan has a separate catalogue ID. Open subscriptions can be cancelled through the billing page, and a different plan can be started once that paid period ends. The reader cap currently allows 1,000 credits per UTC calendar month across all sources. The subscription cycle can cross that reset date.
+All prices are USD. New readers receive 100 welcome credits when they verify their email. Keep the default catalog to offer these prices. Any signed-in, verified account can buy a pack while purchases are open. Packs carry over. Subscription credits are spent first, expire at the end of each paid period, and renew only upon a confirmed payment. Existing $9.99/200-credit orders keep the grant stored when they checked out, including renewals and refund adjustments. The new $9.99 plan has a separate catalogue ID. Open subscriptions can be cancelled through the billing page, and a different plan can be started once that paid period ends. The reader cap currently allows 1,000 credits per UTC calendar month across all sources. The subscription cycle can cross that reset date.
 
 **Economics.** At Standard short-context rates the meter charges $0.10 per million uncached input tokens, $0.01 per million cached inputs and $0.50 per million output tokens, with separate rates for cache writes. One credit therefore covers up to 100,000 uncached input-only tokens or 20,000 output-only tokens. A real request mixes both. In the recorded v46 development run, 15 clip runs used 154 calls with $0.061706 of estimated settled provider usage, or 6.1706 credits in total. This benchmark measured excerpts and diagnostic calls. It gives no fixed words-per-credit allowance for a whole book. [Model prices](https://developers.openai.com/api/docs/models/gpt-6-luna) · [Recorded run](nocturne-discrepancy-closure.md#v46-live-results-on-14-november-2026)
 
@@ -50,9 +50,9 @@ The 100-credit welcome grant can cost up to $1 per verified account. For 1,000 s
    | Variable | Suggested initial value | Effect |
    | --- | ---: | --- |
    | `LAUNCH_AI_COST_METERING_ENABLED` | `true` | Applies the priced ledger to public Nocturne. |
-   | `LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD` | `50000000000` | $50 of public Nocturne spend per UTC calendar month across accounts. Choose the threshold you are willing to fund. |
+   | `LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD` | `100000000000` | The public reader reserves at most $100 across accounts per UTC month. Missing or zero disables new public Nocturne calls. A lower configured value takes precedence. |
    | `LAUNCH_AI_MONTHLY_CAP_NANO_USD` | `10000000000` | $10 per verified reader per UTC month. It covers both subscription and top-up credits. |
-   | `LAUNCH_AI_TRIAL_NANO_USD` | `0` | No free paid-inference allowance. |
+   | `LAUNCH_AI_TRIAL_NANO_USD` | `0` | Additional legacy trial allowance. Leave at zero for the verified-signup launch. |
    | `LAUNCH_AI_ACCOUNT_REQUESTS_PER_DAY` | `100` | Daily request count for each reader. |
    | `LAUNCH_AI_APP_REQUESTS_PER_DAY` | `1000` | Daily application request count. |
    | `LAUNCH_AI_APP_REQUESTS_PER_MONTH` | `15000` | Monthly application request count. |
