@@ -110,7 +110,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
       node("signup-heading-lead").textContent = title.slice(0, lastWord);
       node("signup-heading-accent").textContent = title.slice(lastWord);
     }
-    if (view === "verify") intro.textContent = `Check ${challengeEmail} for a six-digit code. Enter it within 10 minutes to finish signup and claim your new-account credits.`;
+    if (view === "verify") intro.textContent = `Check ${challengeEmail} for a six-digit code. Enter it within 10 minutes to finish signup. New readers get 100 free credits.`;
     else if (view === "reset") intro.textContent = `If an account uses ${challengeEmail}, its inbox will receive a six-digit code. The code expires after 10 minutes.`;
     else intro.textContent = forms[view][3];
     document.title = `${title.replace(/\.$/u, "")} | SatinLore`;
