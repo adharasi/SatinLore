@@ -46,10 +46,12 @@ for (const [source, target] of entries) {
     if (!content.includes("</head>")) throw new Error("The reader document has no head element.");
     content = content.replace("</head>", `  <meta name="satinlore-hosted-access" content="true">\n  <meta name="satinlore-build" content="${revision}">\n</head>`);
     content = content.replace(/<a\b[^>]*href=["']\/device-check["'][^>]*>[\s\S]*?<\/a>/g, "");
-    // One fixed navigation link explains the optional analysis provider's data
-    // controls. It is not an external script, image, style or network permission.
-    const checked = source === "help.html" ? content.replace(
+    // Exempt only these trusted navigation anchors from the external-reference check.
+    let checked = source === "help.html" ? content.replace(
       '<a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noopener">OpenAI’s data controls</a>', "") : content;
+    if (source === "signup.html") checked = checked
+      .replace('<a href="https://satinlore.com/terms" target="_blank" rel="noopener">Terms of Service</a>', "")
+      .replace('<a href="https://satinlore.com/privacy" target="_blank" rel="noopener">Privacy Policy</a>', "");
     const checkedNavigation = source === "billing.html" ? checked
       .replace('<a href="https://satinlore.com/terms" target="_blank" rel="noopener">terms</a>', "")
       .replace('<a href="https://satinlore.com/refunds" target="_blank" rel="noopener">cancellation and refund policy</a>', "") : checked;
