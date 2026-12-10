@@ -74,7 +74,7 @@ test("mounted beta isolates password accounts and supports a sandbox subscriptio
         case "https://email.eu-north-1.amazonaws.com/v2/email/outbound-emails": {
           assert.match(request.headers.get("Authorization"), /^AWS4-HMAC-SHA256 /);
           const message = await request.json();
-          const code = message.Content.Simple.Body.Text.Data.match(/code is (\d{6})\./)?.[1];
+          const code = message.Content.Simple.Body.Text.Data.match(/^(\d{6})$/mu)?.[1];
           assert.ok(code);
           codes.set(message.Destination.ToAddresses[0], code);
           return Response.json({ MessageId: "synthetic-email" });
