@@ -317,7 +317,7 @@ function saveState(story) {
   if (!story) return {state: "session", label: "Session only"};
   if (story.saveError) return {state: "error", label: story.saveError};
   if (story.saving || story.saved && story.dirty) return {state: "saving", label: story.accountOwner || story.savingAccount ? "Saving to your account…" : "Saving on this browser…"};
-  if (!story.saved) return {state: "session", label: "Session only · not saved"};
+  if (!story.saved) return {state: "session", label: "Not saved"};
   return {state: "saved", label: story.accountOwner ? "Saved to your account" : "Saved on this browser"};
 }
 
@@ -339,6 +339,8 @@ function renderFolders() {
   $("create-folder").disabled = libraryLoading || libraryMutation;
   $("folder-filter").disabled = libraryLoading || libraryMutation;
   for (const id of ["rename-folder", "delete-folder"]) $(id).disabled = libraryLoading || libraryMutation || !folders.some(folder => folder.id === folderFilter);
+  const tools = $("rename-folder").closest?.("details");
+  if (tools) tools.hidden = !folders.some(folder => folder.id === folderFilter);
   const moveHere = $("move-story-to-shelf");
   moveHere.hidden = !story || Boolean(story.accountOwner) || story.folderId === folderFilter || !folders.some(folder => folder.id === folderFilter);
   moveHere.disabled = libraryMutation || libraryLoading || !story || story.deleting;
@@ -406,7 +408,7 @@ function renderLibrary() {
     title.textContent = story.title;
     const meta = document.createElement("span");
     meta.className = "story-meta";
-    meta.textContent = `${story.accountOwner ? "Saved to account" : story.saved ? "Saved here" : "Session only"} · ${story.position + 1} / ${story.model.paragraphs.length}`;
+    meta.textContent = `${story.accountOwner ? "Saved to account" : story.saved ? "Saved here" : "Not saved"} · ${story.position + 1} / ${story.model.paragraphs.length}`;
     button.append(title);
     button.addEventListener("click", () => selectStory(story.id));
     if (focused?.storyId === story.id) nextFocus = button;
@@ -472,7 +474,7 @@ function renderLibrary() {
       onSelect: id => selectStory(id, {focusReader: true})});
   }
   text("library-status", libraryLoading ? "Opening your local library…" : libraryError || (stories.length ?
-    (publicMode ? "Save a story to your account to read it across devices. Session-only stories clear on reload." :
+    (publicMode ? "Save to your account to read on other devices. Unsaved stories disappear if you reload." :
       "Saved stories stay on this browser. Session-only stories clear on reload.") : accountNotice ? "" : "No stories yet. Add one to start reading."));
   const retry = $("retry-account-library");
   retry.hidden = !publicSignedIn || !accountLibraryFailed;
@@ -607,7 +609,7 @@ function display(state = latest) {
   else if (state.outputKnown === false) readiness = "Check that your toy has stopped, then reconnect before starting.";
   else if (state.state === "ERROR_PAUSED") readiness = "Reconnect, then confirm Start again.";
   else if (!canStartHere()) readiness = hostedAccess?.snapshot().state === "checking" ? "Checking sign-in. Start will be available when the check passes." :
-    publicMode ? "Sign in to connect your toy. You can still read." : "Check your sign-in before starting. Your story is still readable.";
+    publicMode ? "Sign in to continue." : "Check your sign-in before starting. Your story is still readable.";
   else if (importing) readiness = "Opening your text. Start will be available after analysis and connection.";
   else if (libraryMutation || story?.deleting) readiness = "Finishing the library change. Playback stays paused.";
   else if (!story) readiness = liveReader ? "Add a story or pair your toy." : "Add a story or connect your toy.";
@@ -635,11 +637,12 @@ function display(state = latest) {
     $(id).disabled = libraryMutation || !story || story.deleting || story.saving;
   }
   $("save-story").hidden = Boolean(story?.accountOwner);
-  $("save-account-story").hidden = !publicMode || Boolean(story?.controlled);
+  $("save-account-story").hidden = !publicMode || Boolean(story?.controlled) || Boolean(story?.accountOwner && !story.saveError && !story.dirty);
   $("save-account-story").disabled = libraryMutation || !story || story.deleting || story.saving;
-  text("save-account-story", story?.accountOwner ? "Save account changes" : story?.saved ? "Copy to my account" : "Save to my account");
+  text("save-account-story", story?.accountOwner ? (story.saveError ? "Retry save" : "Save changes") : story?.saved ? "Copy to my account" : "Save to my account");
   for (const id of ["export-library", "import-backup-trigger", "import-backup"]) if ($(id)) $(id).disabled = libraryLoading || libraryMutation || backupBusy || !stories.some(value => !value.accountOwner) && id === "export-library";
   if ($("export-story")) $("export-story").disabled = libraryMutation || !story || story.deleting || backupBusy;
+  $("session-only").hidden = !story?.saved;
   $("session-only").disabled ||= !story?.saved;
   text("story-title", story?.title ?? "Your reading space");
   text("header-story-title", story?.title ?? "Add a story to begin");
@@ -711,7 +714,12 @@ const controller = new ReaderDeviceController({document, window, navigator, brid
   if (stopped) { cancelPosition(); cancelStart(); cancelNocturne(); }
   if (seeking && nocturneOperation?.context) cancelNocturne();
   display(state);
-  show(state.reason);
+  // A newly opened story and a dismissed dialog are ordinary reading states.
+  // Keep connection warnings and unconfirmed stops visible.
+  const idleNotice = !state.connected && state.outputKnown !== false && state.state !== "ERROR_PAUSED" &&
+    ["Paused while you make a choice.", "Story changed. Confirm a new Start.", "Story changed. Press Start to continue.",
+      "Reading layout changed. Confirm Start to continue.", "Settings changed. Confirm Start to continue."].includes(state.reason);
+  show(idleNotice ? "" : state.reason);
 }});
 function pause(reason) {
   cancelNocturne();
@@ -1772,7 +1780,6 @@ $("new-story").addEventListener("click", openDraft);
 $("empty-workspace").addEventListener("focusin", () => { draftInUse = true; });
 $("draft-return").addEventListener("click", () => selectStory(draftReturnStoryId, {focusReader: true}));
 $("empty-new-story").addEventListener("click", openNewStory);
-$("draft-paste").addEventListener("click", () => $("draft-story").focus());
 $("open-draft")?.addEventListener("click", () => void openDraftText());
 $("draft-story")?.addEventListener("keydown", event => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); void openDraftText(); } });
 $("empty-link-import").addEventListener("click", () => {
@@ -2118,7 +2125,7 @@ $("session-only").addEventListener("click", () => {
   const story = currentStory(); if (!story?.saved) return;
   pause("Paused while you choose how to keep this story.");
   const destination = story.accountOwner ? "your account" : "this browser";
-  if (confirm(`Remove this story's saved copy from ${destination} and keep it only for this tab session?`)) void removeStory(story, {keepSession: true});
+  if (confirm(`Remove the saved copy from ${destination}? You can still read it until you close or reload this tab.`)) void removeStory(story, {keepSession: true});
 });
 $("rename-story").addEventListener("click", () => openStoryDetails(currentStory(), $("rename-story")));
 $("edit-story-text").addEventListener("click", () => {
@@ -2254,6 +2261,7 @@ window.addEventListener("scroll", () => {
 document.addEventListener("keydown", event => {
   const key = typeof event.key === "string" ? event.key.toLowerCase() : "";
   if (event.altKey && event.shiftKey && key === "x") { event.preventDefault(); stopEverything(); return; }
+  if (publicMode && !hasVerifiedAccess()) return;
   const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(event.target?.tagName) || event.target?.isContentEditable;
   if (event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey && !typing && !anyDialog()) {
     const action = {n: openDraft, l: () => togglePanel("library"), ",": () => togglePanel("settings"), f: () => $("focus-mode").click()}[key];
@@ -2291,8 +2299,9 @@ window.addEventListener("pageshow", () => { if (hostedAccess && !document.hidden
 window.addEventListener("storage", event => {
   if (publicMode && event.key === sessionChangeKey) {
     if (latest.mode === "lovense") controller.disconnect();
+    hostedAccess.suspend();
     updatePublicSession(false);
-    void hostedAccess.check({fresh: true});
+    if (!document.hidden) void hostedAccess.resume();
     return;
   }
   if (event.key !== storageKey(LIBRARY_KEY) && event.key !== null) return;
@@ -2485,7 +2494,7 @@ function updatePublicSession(signedIn) {
   publicSignedIn = signedIn;
   if (!signedIn || $("public-account-dialog")?.open) void refreshPublicCreditBalance();
   publicAccount?.update(signedIn);
-  text("open-account-welcome", signedIn ? "Manage sign-in" : "Sign in");
+  text("open-account-welcome", signedIn ? "Manage account" : "Sign in");
   if (signedIn) {
     void accountClient?.load();
     accountAppearance(true);
@@ -2499,7 +2508,38 @@ function updatePublicSession(signedIn) {
   }
 }
 
+const readerPage = document.querySelector('meta[name="satinlore-reader-page"]')?.content;
+let differentReader = false;
+async function checkReaderPage(options) {
+  const response = await appFetch("/api/access", {...options,
+    headers: {...options.headers, "X-SatinLore-Reader-Page": readerPage}});
+  if (!options.signal.aborted) differentReader = response.status === 409;
+  return response;
+}
+
+function lockReader(state) {
+  const root = document.documentElement;
+  const panel = $("reader-lock");
+  if (state.allowed) {
+    delete root.dataset.readerLocked;
+    panel.hidden = true;
+    return;
+  }
+  root.dataset.readerLocked = state.state;
+  const waiting = state.state === "checking" || state.state === "paused";
+  panel.hidden = false;
+  $("reader-lock-login").hidden = waiting || differentReader;
+  $("reader-lock-retry").hidden = waiting;
+  $("reader-lock-switch").hidden = waiting || !differentReader;
+  text("reader-lock-heading", waiting ? "SatinLore" : differentReader ? "This tab belongs to another account" : "Sign in to continue");
+  text("reader-lock-message", waiting ? "Checking your sign-in…" : differentReader ?
+    "Sign in with the original account to return to this tab." :
+    "Your reader is locked. Sign back in here to keep working without reloading.");
+}
+
 if (publicMode) {
+  $("reader-lock-login").addEventListener("click", event => publicAccount.open(event.currentTarget));
+  $("reader-lock-retry").addEventListener("click", () => void hostedAccess.check({fresh: true}));
   text("open-account-welcome", "Sign in");
   const signupLink = $("public-show-register");
   if (signupLink) signupLink.href = appPath(signupPath(window.location?.search));
@@ -2507,7 +2547,7 @@ if (publicMode) {
     const billing = $("public-billing-link");
     if (billing) { billing.href = appPath("/billing"); billing.hidden = false; }
   }
-  text("account-storage-description", "Choose Save to my account on any story you want to open on other devices. Your reading settings and toy presets also sync when you sign in.");
+  text("account-storage-description", "Save a story to your account to read it on other devices. Stories saved on this browser stay here.");
   publicAccount = mountPublicAccount({document,
     request: (action, body) => requestAccount(action, body, appFetch),
     openDialog: opener => { openDialog("public-account-dialog", opener); void refreshPublicCreditBalance(); },
@@ -2539,13 +2579,18 @@ if (hostedMode) {
   const accessStatus = $("access-status");
   hostedAccess = new HostedAccessGuard({
     allowGuest: publicMode,
+    ...(readerPage ? {request: checkReaderPage} : {}),
     onChange: state => {
       hostedAccessReady = state.allowed;
+      if (publicMode) lockReader(state);
       controller.setAuthorized?.(state.allowed, {
         unavailableMessage: publicMode && !publicSignedIn ?
-          (state.state === "checking" ? "Checking sign-in. You can still read." : "Sign in to connect your toy. You can still read.") : undefined,
+          (state.state === "checking" ? "Checking sign-in." : "Sign in to continue.") : undefined,
       });
-      if (publicMode && (state.allowed || ["guest", "blocked"].includes(state.state))) updatePublicSession(state.allowed);
+      if (publicMode && (state.allowed || ["guest", "blocked"].includes(state.state))) {
+        if (!state.allowed && differentReader) publicAccount.close();
+        updatePublicSession(state.allowed);
+      }
       if (accessStatus && state.allowed) { accessStatus.hidden = true; accessStatus.replaceChildren(); }
       else if (!publicMode && accessStatus && state.state === "checking" && !state.allowed) {
         accessStatus.hidden = false; accessStatus.textContent = "Checking your private preview access…";
@@ -2557,10 +2602,8 @@ if (hostedMode) {
       clearAllNocturneContext();
       if (currentStory()) syncReaderMapping(currentStory());
       if (publicMode) {
-        if (latest.mode === "lovense" || nocturneOperation) {
-          pause("Sign in again to reconnect your toy or use Nocturne. You can still read.");
-          closeDialog("start-dialog");
-        }
+        if (latest.mode === "lovense") controller.disconnect();
+        closeDialogs();
         return;
       }
       pause(reason);
@@ -2609,6 +2652,7 @@ if (document.createElementNS) {
   }
   $("device-preview").hidden = false;
   $("device-visual").hidden = liveReader;
+  $("empty-setup").hidden = liveReader;
   $("open-nocturne-patterns").hidden = liveReader;
   const mountSetup = betaTools?.createBetaSetupFlow ?? createSetupFlow;
   setupFlow = mountSetup({document, window, coachMount: $("setup-coach-mount"),

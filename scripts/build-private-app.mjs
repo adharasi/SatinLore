@@ -48,10 +48,13 @@ for (const [source, target] of entries) {
     content = content.replace(/<a\b[^>]*href=["']\/device-check["'][^>]*>[\s\S]*?<\/a>/g, "");
     // Exempt only these trusted navigation anchors from the external-reference check.
     let checked = content;
+    if (source === "index.html") checked = checked.replace('<a href="https://satinlore.com/" rel="noreferrer">Home</a>', "");
     if (source === "help.html") checked = checked.replace(
       '<a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noopener">OpenAI’s data controls</a>', "");
     if (source === "signup.html") checked = checked
-      .replace('<a href="https://satinlore.com/terms" target="_blank" rel="noopener">Terms of Service</a>', "")
+      .replace('<a class="signup-brand" href="https://satinlore.com/" aria-label="SatinLore home">', "")
+      .replace('<a href="https://satinlore.com/contact" target="_blank" rel="noopener">Contact support</a>', "")
+      .replace('<a href="https://satinlore.com/terms" target="_blank" rel="noopener">Terms and Conditions</a>', "")
       .replace('<a href="https://satinlore.com/privacy" target="_blank" rel="noopener">Privacy Policy</a>', "");
     if (source === "index.html") checked = checked.replace(
       '<a class="wordmark" href="https://satinlore.com/" aria-label="SatinLore home" target="_blank" rel="noopener">', "");

@@ -94,6 +94,14 @@ export function initializeFeedbackPage() {
     $("feedback-form").setAttribute("aria-busy", String(busy));
   };
   const client = new FeedbackClient({ authorize: async () => guard.check({ fresh: true }) });
+  function clearHistory() {
+    serviceReady = false;
+    client.cancel();
+    ++listEpoch;
+    $("feedback-list").replaceChildren();
+    $("feedback-delete-confirm").checked = false;
+    if ($("feedback-delete-dialog").open) $("feedback-delete-dialog").close();
+  }
   const guard = new HostedAccessGuard({
     onChange: state => {
       allowed = state.allowed;
@@ -104,18 +112,18 @@ export function initializeFeedbackPage() {
       update();
     },
     onLost: () => {
-      allowed = false; client.cancel(); ++listEpoch;
-      $("feedback-list").replaceChildren();
+      allowed = false;
+      clearHistory();
       status("feedback-history-status", "Check your sign-in to view saved feedback.");
-      $("feedback-access").hidden = false; $("feedback-access").replaceChildren(document.createTextNode("Sign in to send feedback, see your notes or manage your feedback data. "));
+      $("feedback-access").hidden = false; $("feedback-access").replaceChildren(document.createTextNode("Sign in to send feedback or manage your notes. "));
       const retry = document.createElement("button"); retry.type = "button"; retry.textContent = "Check sign-in again";
       retry.addEventListener("click", () => void reload());
       const login = document.createElement("a"); login.href = appPath("/login?next=feedback"); login.textContent = "Sign in";
-      $("feedback-access").append(retry, login); update();
+      $("feedback-access").append(login, retry); update();
     },
   });
   function showNotes(notes) {
-    const labels = { bug: "Something did not work", idea: "An idea", reading: "The reading experience", other: "Something else" };
+    const labels = { bug: "A problem", idea: "An idea", reading: "Reading", other: "Something else" };
     const reviewLabels = { new: "Received", reviewing: "In review", resolved: "Closed" };
     const fragment = document.createDocumentFragment();
     for (const note of notes) {
@@ -178,11 +186,22 @@ export function initializeFeedbackPage() {
     } catch (error) { status("feedback-data-status", error.message + " Deletion has not been confirmed.", true); }
     finally { busy = false; update(); }
   });
+  function suspend() {
+    guard.suspend();
+    clearHistory();
+  }
+  const sessionKey = (appPath("/") === "/beta/" ? "preview." : "") + "satinlore.public-session-change";
+  window.addEventListener("storage", event => {
+    if (event.key !== sessionKey) return;
+    suspend();
+    $("feedback-form").reset();
+    window.location.reload();
+  });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { guard.suspend(); client.cancel(); ++listEpoch; }
+    if (document.hidden) suspend();
     else void guard.resume().then(ok => { if (ok) void reload(); });
   });
-  window.addEventListener("pagehide", () => { guard.suspend(); client.cancel(); ++listEpoch; });
+  window.addEventListener("pagehide", suspend);
   window.addEventListener("pageshow", event => { if (event.persisted && !document.hidden) void guard.resume().then(ok => { if (ok) void reload(); }); });
   update();
   void guard.start({ visible: !document.hidden }).then(ok => { if (ok) void reload(); });

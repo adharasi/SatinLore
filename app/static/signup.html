@@ -13,7 +13,7 @@
 <body class="signup-page">
   <a class="skip-link" href="#account-content">Skip to account form</a>
   <header class="signup-header">
-    <a class="signup-brand" href="/" aria-label="SatinLore reader"><svg class="brand-mark" viewBox="0 0 37 37" aria-hidden="true"><path d="M27.1 3.8c-9.5 0-18.8 6.9-18.8 14.5 0 6.2 9.5 6.6 9.5 10.7 0 2.4-3.6 4-8.7 3.6M27.1 3.8c-2 6.6-8.3 12.5-13.1 14.6-6.6 2.8-8.1 7.7-4.9 14.2 11.2 0 20.5-7.5 20.5-14.3 0-4.4-4.1-5.8-8.5-7.2"/></svg><span>SatinLore</span></a>
+    <a class="signup-brand" href="https://satinlore.com/" aria-label="SatinLore home"><svg class="brand-mark" viewBox="0 0 37 37" aria-hidden="true"><path d="M27.1 3.8c-9.5 0-18.8 6.9-18.8 14.5 0 6.2 9.5 6.6 9.5 10.7 0 2.4-3.6 4-8.7 3.6M27.1 3.8c-2 6.6-8.3 12.5-13.1 14.6-6.6 2.8-8.1 7.7-4.9 14.2 11.2 0 20.5-7.5 20.5-14.3 0-4.4-4.1-5.8-8.5-7.2"/></svg><span>SatinLore</span></a>
     <nav id="signup-existing-account" aria-label="Account" hidden><span id="signup-account-prompt">Already have an account?</span> <a id="signup-sign-in" href="/login">Sign in</a></nav>
   </header>
   <main class="signup-main" id="account-content">
@@ -28,27 +28,24 @@
     </figure>
     <section id="account-panel" class="signup-card" aria-labelledby="public-account-heading" hidden>
       <h1 id="public-account-heading"><span id="signup-heading-lead">Create your </span><em id="signup-heading-accent">account.</em></h1>
-      <p id="public-account-intro" class="signup-intro">Verify your email to get 100 free credits with your new account.</p>
+      <p id="public-account-intro" class="signup-intro">Verify your email to get 100 free credits.</p>
       <form id="public-register-form" method="post">
         <label for="public-register-email">Email address</label>
-        <input id="public-register-email" name="email" placeholder="you@example.com" autocapitalize="none" spellcheck="false" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
+        <input id="public-register-email" name="email" placeholder="you@example.com" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
         <label for="public-register-password">Password</label>
-        <div class="signup-password"><input id="public-register-password" name="password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="public-password-help" required>
+        <div class="signup-password"><input id="public-register-password" name="password" type="password" autocomplete="new-password" aria-describedby="public-password-help" required>
           <button id="signup-show-password" class="signup-show" aria-controls="public-register-password" aria-pressed="false" aria-label="Show password" type="button" hidden>Show</button></div>
-        <p id="public-password-help" class="note">Use 15 to 128 characters. Try a few unrelated words with spaces.</p>
-        <div id="register-password-actions" class="signup-actions" hidden>
-          <button id="register-paste" class="quiet-button" type="button" aria-controls="public-register-password">Paste password</button>
-          <button id="register-generate" class="quiet-button" type="button" aria-controls="public-register-password" hidden>Generate password</button>
-        </div>
-        <p id="register-password-status" class="signup-status" role="status"></p>
+        <p id="public-password-help" class="note">Use at least 15 characters.</p>
         <label for="public-confirm-password">Confirm password</label>
-        <input id="public-confirm-password" name="confirm-password" type="password" autocomplete="new-password" maxlength="256" required>
-        <button id="confirm-paste" class="quiet-button" type="button" aria-controls="public-confirm-password" hidden>Paste confirmation</button>
-        <p id="confirm-password-status" class="signup-status" role="status"></p>
-        <label class="signup-check"><input id="public-adult" type="checkbox" required> I am 18 or older.</label>
-        <label class="signup-check"><input id="public-terms" name="acceptedTermsVersion" value="2026-12-10" type="checkbox" aria-describedby="public-legal-links" required> I agree to the Terms of Service.</label>
-        <p id="public-legal-links" class="note"><a href="https://satinlore.com/terms" target="_blank" rel="noopener">Terms of Service</a> · <a href="https://satinlore.com/privacy" target="_blank" rel="noopener">Privacy Policy</a></p>
-        <button id="public-register" type="submit" class="primary signup-primary">Create free account</button>
+        <div class="signup-password"><input id="public-confirm-password" name="confirm-password" type="password" autocomplete="new-password" aria-describedby="public-match-error" required>
+          <button id="confirm-show-password" class="signup-show" aria-controls="public-confirm-password" aria-pressed="false" aria-label="Show confirmation" type="button" hidden>Show</button></div>
+        <p id="public-match-error" class="signup-status" role="status" data-error hidden></p>
+        <label class="signup-check"><input id="public-adult" type="checkbox" required> I’m 18 or older.</label>
+        <div class="signup-check">
+          <input id="public-terms" name="acceptedTermsVersion" value="2026-12-10" type="checkbox" aria-labelledby="public-terms-label" required>
+          <span id="public-terms-label"><label for="public-terms">I agree to the</label> <a href="https://satinlore.com/terms" target="_blank" rel="noopener">Terms and Conditions</a>.</span>
+        </div>
+        <button id="public-register" type="submit" class="primary signup-primary">Create account</button>
       </form>
       <form id="public-code-form" method="post" hidden>
         <label for="public-code">Six-digit code</label>
@@ -60,12 +57,11 @@
         <label for="public-email">Email address</label>
         <input id="public-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
         <label for="public-password">Password</label>
-        <input id="public-password" name="password" type="password" autocomplete="current-password" maxlength="256" aria-describedby="public-account-status" required>
-        <button id="login-paste" class="quiet-button" type="button" aria-controls="public-password" hidden>Paste password</button>
-        <p id="login-password-status" class="signup-status" role="status"></p>
+        <div class="signup-password"><input id="public-password" name="password" type="password" autocomplete="current-password" aria-describedby="public-account-status" required>
+          <button id="login-show-password" class="signup-show" aria-controls="public-password" aria-pressed="false" aria-label="Show password" type="button" hidden>Show</button></div>
         <label class="signup-check"><input id="public-remember" type="checkbox"> Keep me signed in for 30 days</label>
         <button id="public-login" type="submit" class="primary signup-primary">Sign in</button>
-        <button id="public-show-forgot" class="quiet-button" type="button">Forgot password?</button>
+        <button id="public-show-forgot" class="quiet-button" type="button">Forgot your password?</button>
       </form>
       <form id="public-forgot-form" method="post" hidden>
         <label for="public-forgot-email">Email address</label>
@@ -77,10 +73,10 @@
         <label for="public-reset-code">Six-digit code</label>
         <input id="public-reset-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="32" aria-describedby="public-account-status" title="Enter the six digits from your email." required>
         <label for="public-reset-password">New password</label>
-        <input id="public-reset-password" name="password" type="password" autocomplete="new-password" aria-describedby="reset-password-help" maxlength="256" required>
-        <p id="reset-password-help" class="note">Use 15 to 128 characters.</p>
+        <input id="public-reset-password" name="password" type="password" autocomplete="new-password" aria-describedby="reset-password-help" required>
+        <p id="reset-password-help" class="note">Use at least 15 characters.</p>
         <label for="public-reset-confirm-password">Confirm new password</label>
-        <input id="public-reset-confirm-password" name="confirm-password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="public-reset-match-error" required>
+        <input id="public-reset-confirm-password" name="confirm-password" type="password" autocomplete="new-password" aria-describedby="public-reset-match-error" required>
         <p id="public-reset-match-error" class="signup-status" role="status" data-error hidden></p>
         <button id="public-reset-show-password" class="quiet-button" type="button" aria-controls="public-reset-password public-reset-confirm-password" aria-pressed="false" hidden>Show new passwords</button>
         <button id="public-reset" type="submit" class="primary signup-primary">Save new password</button>
@@ -91,8 +87,9 @@
     </section>
     <noscript><p class="signup-card">Enable JavaScript to use your SatinLore account.</p></noscript>
   </main>
-  <footer class="signup-footer"><a href="/">Back to reader</a>
-    <a href="/help#privacy-help" target="_blank" rel="noopener">Account and data privacy</a>
+  <footer class="signup-footer">
+    <a href="https://satinlore.com/privacy" target="_blank" rel="noopener">Privacy Policy</a>
+    <a href="https://satinlore.com/contact" target="_blank" rel="noopener">Contact support</a>
   </footer>
 </body>
 </html>
