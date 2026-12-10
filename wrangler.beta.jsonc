@@ -33,6 +33,7 @@
     { "tag": "beta-preview-v1", "new_sqlite_classes": ["PrivateFeedback", "ReaderAccount", "SceneAnalysisBudget", "PublicReaderAuth", "SatinLoreCommerce", "LaunchUsage"] }
   ],
   "vars": {
+    "LAUNCH_BILLING_ADMIN_ENABLED": "true",
     "PUBLIC_APP_ORIGIN": "https://app.satinlore.com",
     "LAUNCH_PAYMENT_PROVIDER": "stripe",
     "STRIPE_MODE": "test",
