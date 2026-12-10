@@ -168,15 +168,13 @@ test("mounted beta isolates password accounts and supports a sandbox subscriptio
   const mount = await beta("/beta");
   assert.ok([301, 302, 303, 307, 308].includes(mount.status));
   assert.equal(new URL(mount.headers.get("Location"), origin).pathname, "/beta/");
-  const page = await beta("/beta/");
-  assert.equal(page.status, 200);
-  assert.equal(page.headers.get("Cache-Control"), "no-store");
-  assert.match(page.headers.get("X-Robots-Tag"), /noindex/);
-  const html = await page.text();
-  assert.match(html, /name="satinlore-base-path" content="\/beta"/);
-  assert.match(html, /src="\/beta\/static\/app\.mjs"/);
-  assert.match(html, /href="\/beta\/billing"/);
-  assert.equal((await beta("/beta/static/app.mjs")).status, 200);
+  for (const path of ["/beta/", "/beta/index.html", "/beta/billing", "/beta/billing.html"]) {
+    const redirect = await beta(path);
+    assert.equal(redirect.status, 303);
+    assert.equal(redirect.headers.get("Location"), path.includes("billing") ? "/beta/login?next=billing" : "/beta/login");
+    assert.equal(await redirect.text(), "");
+  }
+  assert.equal((await beta("/beta/static/app.mjs")).status, 401);
   const signup = await beta("/beta/signup?next=billing");
   assert.equal(signup.status, 200);
   assert.match(await signup.text(), /src="\/beta\/static\/signup\.mjs"/);
@@ -200,6 +198,15 @@ test("mounted beta isolates password accounts and supports a sandbox subscriptio
   const betaCookieHeader = await enroll(stageAuth, tester);
   assert.match(betaCookieHeader, /^__Secure-satinlore-beta-reader=[a-f0-9]{64}; Path=\/beta; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000$/);
   const betaCookie = betaCookieHeader.split(";")[0];
+  const page = await beta("/beta/", { cookie: betaCookie });
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("Cache-Control"), "no-store");
+  assert.match(page.headers.get("X-Robots-Tag"), /noindex/);
+  const html = await page.text();
+  assert.match(html, /name="satinlore-base-path" content="\/beta"/);
+  assert.match(html, /src="\/beta\/static\/app\.mjs"/);
+  assert.match(html, /href="\/beta\/billing"/);
+  assert.equal((await beta("/beta/static/app.mjs", { cookie: betaCookie })).status, 200);
   const liveCookieHeader = await enroll(liveAuth, productionReader);
   assert.match(liveCookieHeader, /^__Host-satinlore-reader=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000$/);
   const liveCookie = liveCookieHeader.split(";")[0];

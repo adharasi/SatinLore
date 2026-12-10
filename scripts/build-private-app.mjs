@@ -48,6 +48,7 @@ for (const [source, target] of entries) {
     content = content.replace(/<a\b[^>]*href=["']\/device-check["'][^>]*>[\s\S]*?<\/a>/g, "");
     // Exempt only these trusted navigation anchors from the external-reference check.
     let checked = content;
+    if (source === "index.html") checked = checked.replace('<a href="https://satinlore.com/" rel="noreferrer">Home</a>', "");
     if (source === "help.html") checked = checked.replace(
       '<a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noopener">OpenAI’s data controls</a>', "");
     if (source === "signup.html") checked = checked

@@ -165,6 +165,31 @@ test("FlexPay 4 checkout signature matches Verotel's published example", async (
   }), "ccaf2357fe330654322a1b0f3f92984b3fe2a1462d6fc5082650a00c5ada2f2a");
 });
 
+test("the hosted reader and billing require a verified account before any document is served", async t => {
+  const {request, owner, expired} = fixture(t);
+  const founder = await accessAssertion(settings.FOUNDER_EMAIL);
+  for (const path of ["/", "/index.html", "/billing", "/billing.html"]) {
+    for (const method of ["GET", "HEAD"]) {
+      for (const cookie of [undefined, expired, `${owner}; ${owner}`]) {
+        const response = await request(path, {method, cookie, assertion: founder});
+        assert.equal(response.status, 303, path);
+        assert.equal(response.headers.get("Location"), path.startsWith("/billing") ? "/login?next=billing" : "/login");
+        assert.equal(response.headers.get("Cache-Control"), "no-store");
+        assert.equal(await response.text(), "");
+      }
+      assert.equal((await request(path, {method, cookie: owner})).status, 200);
+    }
+  }
+  for (const path of ["/static/app.mjs", "/static/billing.mjs", "/api/story-import", "/api/account/library"]) {
+    await json(request(path, {assertion: founder}), 401);
+  }
+  const order = randomUUID();
+  assert.equal((await request(`/billing?ref=sample&order=${order}&next=https://outside.test/`)).headers.get("Location"),
+    `/login?ref=SAMPLE&order=${order}&next=billing`);
+  assert.equal((await request("/?sign-in=feedback")).headers.get("Location"), "/login?next=feedback");
+  assert.equal((await request("/index.html?next=//outside.test&ref=bad%2Fref")).headers.get("Location"), "/login");
+});
+
 test("signup serves its own document and account aliases carry only safe billing intent", async t => {
   const { request } = fixture(t);
   const order = randomUUID();

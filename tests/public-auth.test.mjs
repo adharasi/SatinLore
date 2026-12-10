@@ -166,7 +166,7 @@ test("password registration, verification, login and recovery run on SQLite with
   });
   t.after(() => mf.dispose());
   const request = (path, { body, cookie, host = origin, source = origin, headers = {} } = {}) => mf.dispatchFetch(host + path, {
-    method: body === undefined ? "GET" : "POST",
+    method: body === undefined ? "GET" : "POST", redirect: "manual",
     headers: {
       ...(body === undefined ? {} : { Origin: source, "Content-Type": "application/json" }),
       ...(cookie ? { Cookie: cookie } : {}),
@@ -203,8 +203,12 @@ test("password registration, verification, login and recovery run on SQLite with
   };
 
   const page = await request("/");
-  assert.equal(page.status, 200);
-  assert.match(await page.text(), /satinlore-public-auth/);
+  assert.equal(page.status, 303);
+  assert.equal(page.headers.get("Location"), "/login");
+  assert.equal(await page.text(), "");
+  for (const path of ["/help", "/help.html", "/support", "/feedback.html", "/signup", "/login"]) {
+    assert.equal((await request(path)).status, 200, path);
+  }
   assert.equal(page.headers.get("Cache-Control"), "no-store");
   assert.equal(page.headers.get("ETag"), null);
   const guest = { authenticated: false, expiresAt: null };
@@ -280,6 +284,16 @@ test("password registration, verification, login and recovery run on SQLite with
   assert.match(sessionHeader, /^__Host-satinlore-reader=[a-f0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000$/);
   assert.doesNotMatch(sessionHeader, /Domain=/i);
   const cookie = sessionHeader.split(";")[0];
+  const reader = await request("/", {cookie});
+  assert.equal(reader.status, 200);
+  assert.equal(reader.headers.get("Cache-Control"), "no-store");
+  const shell = await reader.text();
+  assert.match(shell, /data-reader-locked="checking"/);
+  assert.match(shell, /satinlore-public-auth/);
+  const pageCheck = shell.match(/name="satinlore-reader-page" content="([^"]+)"/)?.[1];
+  assert.ok(pageCheck);
+  assert.equal((await request("/api/access", {cookie, headers: {"X-SatinLore-Reader-Page": pageCheck}})).status, 200);
+  assert.equal((await request("/api/access", {cookie, headers: {"X-SatinLore-Reader-Page": pageCheck + "x"}})).status, 409);
   const account = await (await request("/api/account", { cookie })).json();
   assert.equal(account.registered, true);
   assert.equal(account.revision, 1, "Password enrollment preserves the previously created reader account.");
