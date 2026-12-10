@@ -6,6 +6,8 @@ export const LAUNCH_USAGE_PATH = "/api/account/usage";
 export const LAUNCH_COST_METERING_FLAG = "LAUNCH_AI_COST_METERING_ENABLED";
 const LAUNCH_APP_CAP_SETTING = "LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD";
 const UNIT = "nano_usd";
+const WELCOME_NANO_USD = 1_000_000_000; // 100 credits at 10 million nano-USD per credit.
+const PUBLIC_APP_CAP_CEILING = 100_000_000_000; // USD 100 per UTC month for the public reader.
 const DEFAULT_MONTHLY_CAP = "10000000000";
 const PLAN_PERIOD_CAP = 2_000_000_000;
 // OpenAI Standard, short context: https://developers.openai.com/api/docs/pricing
@@ -43,7 +45,9 @@ function validGrant(grant) {
 }
 
 function validPolicy(policy) {
-  if (!exact(policy, ["monthlyCap", "trial", "purchased", "revision", "subscriptionGrants"])) return false;
+  const keys = ["monthlyCap", "trial", "purchased", "revision", "subscriptionGrants"];
+  if (policy?.welcomeGranted === true) keys.push("welcomeGranted");
+  if (!exact(policy, keys)) return false;
   const { monthlyCap, trial, purchased, revision, subscriptionGrants } = policy;
   return count(monthlyCap) && monthlyCap > 0 && count(trial) && count(purchased) && count(revision) &&
     Array.isArray(subscriptionGrants) && subscriptionGrants.length <= 48 && subscriptionGrants.every(validGrant) &&
@@ -92,11 +96,14 @@ export class LaunchUsage {
     return active.sort((left, right) => left.endsAt - right.endsAt || left.id.localeCompare(right.id));
   }
 
-  snapshot(now, { monthlyCap, trial, purchased, revision, subscriptionGrants }) {
+  snapshot(now, { monthlyCap, trial, purchased, revision, subscriptionGrants, welcomeGranted }) {
     // The first authenticated usage grant is permanent for this identity.
     this.sql.exec("UPDATE balance SET purchased = ?, revision = ?, trial = COALESCE(trial, ?) WHERE id = 1 AND revision < ?",
       purchased, revision, trial, revision);
     const { revision: latest, ...balance } = this.sql.exec("SELECT used, reserved, purchased, trial, revision FROM balance WHERE id = 1").one();
+    // Authorization comes from the same transaction that created the verified credential. The ledger
+    // debits one fixed allowance; reloading or retrying never increments it or resets prior spending.
+    if (welcomeGranted) balance.trial = Math.max(balance.trial, WELCOME_NANO_USD);
     if (latest !== revision || balance.purchased !== purchased) throw new Error("Invalid entitlement revision");
     const month = this.monthSnapshot(now, monthlyCap);
     const active = this.subscriptionPeriods(subscriptionGrants, now);
@@ -231,9 +238,9 @@ export class LaunchUsage {
   }
 }
 
-/** Hold the entire text envelope at the uncached price plus provider framing and maximum output. */
+/** Reserve the maximum supported input rate, provider framing and maximum output. */
 export function estimateLunaCost(payload, outputTokens) {
-  return (new TextEncoder().encode(payload).byteLength + 1024) * LUNA.input + outputTokens * LUNA.output;
+  return (new TextEncoder().encode(payload).byteLength + 1024) * LUNA.write12h + outputTokens * LUNA.output;
 }
 
 export function reportedLunaCost(usage) {
@@ -285,9 +292,11 @@ export function createLaunchUsage(env, { config, session }) {
   const configured = launchUsageConfigured(env);
   const monthlyCap = configuredCount(env.LAUNCH_AI_MONTHLY_CAP_NANO_USD ?? DEFAULT_MONTHLY_CAP);
   const appCapConfigured = env[LAUNCH_APP_CAP_SETTING] !== undefined;
-  const appCap = appCapConfigured ? configuredCount(env[LAUNCH_APP_CAP_SETTING]) : MAX_AMOUNT;
   const testRealm = stripeTestRealm(env);
-  const paused = env.LAUNCH_AI_PAUSED === "true" ||
+  const publicReader = !testRealm && env.BETA_PREVIEW_PREFIX !== "/beta" && env.PUBLIC_READER_ENABLED === "true" && env.PUBLIC_APP_ORIGIN === APP_ORIGIN;
+  const configuredAppCap = appCapConfigured ? configuredCount(env[LAUNCH_APP_CAP_SETTING]) : MAX_AMOUNT;
+  const appCap = publicReader ? Math.min(configuredAppCap, PUBLIC_APP_CAP_CEILING) : configuredAppCap;
+  const paused = env.LAUNCH_AI_PAUSED === "true" || ((publicReader || session?.welcomeGranted) && !appCapConfigured) ||
     ((testRealm || env.BETA_PREVIEW_PREFIX === "/beta") && !betaSandboxAiEnabled(env));
   const commerce = launchCommerceNamespace(env);
   const trial = session?.billingGeneration ? 0 : configuredCount(env.LAUNCH_AI_TRIAL_NANO_USD ?? "0");
@@ -308,7 +317,7 @@ export function createLaunchUsage(env, { config, session }) {
         const response = await readEntitlement(commerce, { subject });
         if (!response.ok) return unavailable();
         const { unit, credits: purchased, revision, subscriptionGrants } = await response.json();
-        const policy = { monthlyCap, trial, purchased, revision, subscriptionGrants };
+        const policy = { monthlyCap, trial, purchased, revision, subscriptionGrants, ...(session?.welcomeGranted ? {welcomeGranted: true} : {}) };
         if (unit !== UNIT || !validPolicy(policy)) return unavailable();
         fields = { ...fields, policy };
       }
