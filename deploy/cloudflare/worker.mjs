@@ -4,7 +4,7 @@ import { PRIVATE_ASSET_PATHS, PRIVATE_DOCUMENT_ROUTES, BETA_ONLY_ASSET_PATHS, AL
 import { feedbackJson, normalizeFeedback, normalizeFeedbackReview, FeedbackError, FEEDBACK_INBOX_NAME } from "./feedback.mjs";
 import { storyImportJson, importPublicStory, StoryImportError } from "./story-import.mjs";
 import { emptyLovenseRequest, issueLovenseToken, lovenseConfiguration, lovenseReadiness, lovenseIdentity, LovenseServiceError } from "./lovense.mjs";
-import { handleAccount } from "./accounts.mjs";
+import { ACCOUNT_ROUTES, handleAccount } from "./accounts.mjs";
 import { handleBetaRecordings } from "./beta-recordings.mjs";
 import { alphaConfigured, handleAlphaApi, verifyAlphaSession } from "./alpha-study.mjs";
 import { DECISIONS_STORY_STUDY_PATH, WHOLE_STORY_LUNA_STUDY_PATH, handleDecisionsBenchmark, handleSceneAnalysis,
@@ -443,15 +443,25 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
         return serveAsset(request, env, path, {origin: config.origin, publicAuth: !billingPage,
           readerPage: head ? null : await readerPageId(session)});
       }
-      if (publicAuth && read && url.pathname === "/api/access") {
+      // The cookie can change in a sibling tab after the last access check.
+      // Bind writes and exports to this document before routing any account work.
+      const probe = read && url.pathname === "/api/access";
+      const exporting = publicAuth && read && url.pathname === "/api/account/data";
+      if (publicAuth && (probe || ACCOUNT_ROUTES.includes(url.pathname))) {
         const pageId = request.headers.get("X-SatinLore-Reader-Page");
+        const source = request.headers.get("Sec-Fetch-Site");
+        if (session && (exporting || request.method === "POST") && (!pageId ||
+            (source && source !== "same-origin") || (request.headers.has("Origin") && request.headers.get("Origin") !== url.origin))) {
+          return finish(json({error: exporting ? "Download your data from Settings in the reader." :
+            "Reload the reader before changing your account."}, 403));
+        }
         if (session && pageId) {
           const nonce = pageId.split(".")[0];
           if (!/^[a-f0-9-]{36}$/.test(nonce) || pageId !== await readerPageId(session, nonce)) {
             return finish(json({error: "A different account is signed in."}, 409));
           }
         }
-        return finish(json({ authenticated: Boolean(session), expiresAt: session?.expiresAt ?? null }));
+        if (probe) return finish(json({ authenticated: Boolean(session), expiresAt: session?.expiresAt ?? null }));
       }
       if (publicAuth && !session) return finish(json({ error: "Sign in to SatinLore to continue." }, 401));
       if (!session) return finish(json({ error: "Founder access required." }, 403));
@@ -488,6 +498,13 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
         ? () => closeReaderBilling(env, config, session, billingFetcher) : null;
       const accountResponse = await handleAccount(request, env, { config, session, beforeDelete });
       if (accountResponse) {
+        if (exporting && accountResponse.ok) {
+          const current = await reverify();
+          if (!current || current.subject !== session.subject || current.expiresAt <= Date.now()) {
+            await accountResponse.body?.cancel();
+            return finish(json({error: "Sign in again to download your data."}, 401));
+          }
+        }
         if (publicAuth && url.pathname === "/api/account/delete" && accountResponse.ok) {
           const response = new Response(accountResponse.body, accountResponse);
           response.headers.set("Set-Cookie", clearedReaderCookie(config));

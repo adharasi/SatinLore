@@ -21,6 +21,7 @@ import {FolderStore, selectFolderStories} from "../../app/static/reader/folders.
 import {WebStoryImporter, identifyStoryUrl, readStoryFile} from "../../app/static/reader/web-import.mjs";
 import {PRACTICE_STORIES} from "../../app/static/reader/practice-stories.mjs";
 import {ReaderAccountClient, mountAccountWorkspace} from "../../app/static/reader/account-workspace.mjs";
+import {mountAccountDownload} from "../../app/static/reader/account-download.mjs";
 import {AccountLibrary} from "../../app/static/reader/account-library.mjs";
 import {DEFAULT_EXPERIENCE, validateExperience} from "../../app/static/reader/experience-preferences.mjs";
 import {mountExperienceDialog} from "../../app/static/reader/experience-dialog.mjs";
@@ -166,7 +167,7 @@ export function workspace({hosted = false, locks = true, publicAuth = false, lau
     ReaderPreferences: TestPreferences, FolderStore, selectFolderStories,
     WebStoryImporter, identifyStoryUrl, readStoryFile,
     localReaderTools: {createReaderSimulation, createSimulatorView: () => null, PRACTICE_STORIES, createBetaRecorder, mountBetaRecording},
-    ReaderAccountClient, mountAccountWorkspace, clampCalibration, simulatorScenePatternLabel,
+    ReaderAccountClient, mountAccountWorkspace, mountAccountDownload, clampCalibration, simulatorScenePatternLabel,
     AccountLibrary: class extends AccountLibrary { constructor(options) { super({...options, request: libraryRequest ?? (() => Promise.resolve(Response.json({owner:"00000000-0000-4000-8000-000000000001", revision:0, stories:[], preferences:null})))}); } },
     mountPublicAccount: options => mountPublicAccount({...options, ...(authRequest ? {request: authRequest} : {}), setTimer, clearTimer}),
     accountContinuation, requestAccount, signupPath,

@@ -12,7 +12,16 @@ export function appPath(path, document = globalThis.document) {
   return appBasePath(document) + path;
 }
 
-export const appFetch = (path, options) => fetch(appPath(path), options);
+// A different tab can switch accounts between a session check and a save.
+// Keep the document marker on the reader's own account requests only.
+const accountPaths = new Set(["/api/account", "/api/account/library", "/api/account/delete", "/api/presets", "/api/presets/delete"]);
+export function appFetch(path, options) {
+  const page = accountPaths.has(path) && globalThis.document?.querySelector?.('meta[name="satinlore-reader-page"]')?.content;
+  if (!page) return fetch(appPath(path), options);
+  const headers = new Headers(options?.headers);
+  headers.set("X-SatinLore-Reader-Page", page);
+  return fetch(appPath(path), {...options, headers, redirect: "error"});
+}
 
 export class HostedAccessGuard {
   constructor({request = options => appFetch("/api/access", options), now = () => Date.now(),

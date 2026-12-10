@@ -86,17 +86,19 @@ test("deleting a paid account confirms cancellation, preserves billing history a
       LAUNCH_USAGE: { className: "LaunchUsage", useSQLite: true },
       COMMERCE: { className: "SatinLoreCommerce", useSQLite: true },
     },
+    serviceBindings: { ASSETS: async () => new Response("<html><head></head></html>") },
     async outboundService(request) {
       try { return await providers(request); } catch (error) { outboundError = error; return new Response(null, { status: 500 }); }
     },
   });
   t.after(() => mf.dispose());
 
-  let cookie;
+  let cookie, readerPage;
   async function api(path, body) {
     const response = await mf.dispatchFetch(origin + "/api/" + path, {
       method: body === undefined ? "GET" : "POST",
-      headers: { ...(cookie ? { Cookie: cookie } : {}), "CF-Connecting-IP": "192.0.2.14",
+      headers: { ...(body && path.startsWith("account/") ? { "X-SatinLore-Reader-Page": readerPage } : {}),
+        ...(cookie ? { Cookie: cookie } : {}), "CF-Connecting-IP": "192.0.2.14",
         ...(body === undefined ? {} : { Origin: origin, "Content-Type": "application/json" }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -110,6 +112,9 @@ test("deleting a paid account confirms cancellation, preserves billing history a
     const login = await api("auth/login", { email, password, remember: false });
     await readJson(login);
     cookie = login.headers.get("Set-Cookie").split(";")[0];
+    const shell = await mf.dispatchFetch(origin + "/", { headers: { Cookie: cookie, "CF-Connecting-IP": "192.0.2.14" } });
+    readerPage = (await shell.text()).match(/name="satinlore-reader-page" content="([^"]+)"/)?.[1];
+    assert.ok(readerPage);
   }
 
   await enroll();

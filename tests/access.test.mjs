@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {appPath, HostedAccessGuard} from "../app/static/access.mjs";
+import {appFetch, appPath, HostedAccessGuard} from "../app/static/access.mjs";
 
 function deferred() {
   let resolve, reject;
@@ -53,6 +53,32 @@ test("hosted access starts blocked and uses only the same-origin no-cache access
   assert.equal(calls[0].options.redirect, "error");
   assert.equal(calls[0].options.body, undefined);
   assert.deepEqual(calls[0].options.headers, {"X-Requested-With": "XMLHttpRequest"});
+});
+
+test("account requests stay bound to the reader tab, including on the beta mount", async t => {
+  const originalDocument = globalThis.document;
+  t.after(() => { if (originalDocument === undefined) delete globalThis.document; else globalThis.document = originalDocument; });
+  const calls = [];
+  t.mock.method(globalThis, "fetch", (url, options) => { calls.push({url, options}); return Response.json({}); });
+  const headers = new Headers({"Content-Type": "application/json"});
+  await appFetch("/api/account", {headers});
+  assert.equal(calls.pop().options.headers.has("X-SatinLore-Reader-Page"), false);
+  globalThis.document = {querySelector: selector => ({
+    'meta[name="satinlore-reader-page"]': {content: "fixture"},
+    'meta[name="satinlore-base-path"]': {content: "/beta"},
+  })[selector]};
+  for (const path of ["/api/account", "/api/account/library", "/api/account/delete", "/api/presets", "/api/presets/delete"]) {
+    await appFetch(path, {method: "POST", headers});
+    const {url, options} = calls.pop();
+    assert.equal(url, "/beta" + path);
+    assert.equal(options.headers.get("X-SatinLore-Reader-Page"), "fixture");
+    assert.equal(options.headers.get("Content-Type"), "application/json");
+    assert.equal(options.redirect, "error");
+  }
+  for (const path of ["/api/auth/login", "/api/story-import", "https://example.test/api/account"]) {
+    await appFetch(path, {headers});
+    assert.equal(calls.pop().options.headers.has("X-SatinLore-Reader-Page"), false);
+  }
 });
 
 test("beta routes honor exact server markers and leave external destinations alone", () => {
