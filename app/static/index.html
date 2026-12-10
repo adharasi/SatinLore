@@ -33,7 +33,7 @@
     <div class="header-story"><span id="header-story-title">A little space for your next story</span><div id="story-tabs" class="story-tabs" role="tablist" aria-label="Open stories"></div></div>
     <a class="header-feedback-link" href="/support" target="_blank" rel="noopener" aria-label="Send feedback (opens in a new tab)" title="Send feedback"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4zM8 9h8m-8 3h6"/></svg><span>Feedback</span></a>
     <div class="header-actions">
-      <button id="choose-toy" type="button" class="quiet-control device-setup-shortcut" aria-label="Set up a toy" title="Connect your toy through Lovense Remote"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8V4m6 4V4M7 8h10v4a5 5 0 0 1-4 4.9V21h-2v-4.1A5 5 0 0 1 7 12z"/></svg><span>Toy setup</span></button>
+      <button id="choose-toy" type="button" class="quiet-control device-setup-shortcut" aria-label="Connect your toy" title="Connect your toy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8V4m6 4V4M7 8h10v4a5 5 0 0 1-4 4.9V21h-2v-4.1A5 5 0 0 1 7 12z"/></svg><span>Connect your toy</span></button>
       <button id="toggle-dark-mode" type="button" class="quiet-control theme-toggle" role="switch" aria-checked="false" aria-label="Dark mode" title="Dark mode"><span class="theme-toggle-track" aria-hidden="true"><span class="theme-toggle-thumb"></span></span><span class="theme-toggle-label">Dark</span></button>
       <button id="focus-mode" class="quiet-control" aria-pressed="false" title="Hide side panels and keep reading controls">Focus</button>
       <button id="public-account" type="button" class="quiet-control header-icon public-account-button" aria-label="Sign in" aria-haspopup="dialog" aria-controls="public-account-dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/></svg><span id="public-account-label">Sign in</span></button>
@@ -58,7 +58,7 @@
       <p id="account-library-status" class="note" role="status" hidden></p>
       <button id="retry-account-library" type="button" class="quiet-control" aria-label="Try again to load account stories" hidden>Try again</button>
       <p id="library-results" class="note" role="status" aria-live="polite"></p><p id="story-action-status" class="note" role="status"></p>
-      <div id="story-list" class="story-list" aria-label="Stories"></div>
+      <div id="story-list" class="story-list" role="group" aria-label="Stories"></div>
     </div>
     <div class="library-actions" role="group" aria-label="Add to your library">
       <button id="new-story" class="primary new-story-button"><span aria-hidden="true">+</span> Add a story</button>
@@ -252,7 +252,7 @@
       <div class="transport-primary">
         <div class="output-line"><span id="output-label">Level</span> <output id="output">0 / 20</output> <span id="reading-sync-state" class="note" hidden></span></div>
         <meter id="meter" min="0" max="20" value="0" aria-label="Requested intensity">0</meter>
-        <div class="playback-buttons" role="group" aria-label="Playback"><div class="connection-controls"><button id="connect" class="primary" aria-label="Pair your toy" title="Pair your toy">Pair toy</button><button id="disconnect" disabled>Disconnect</button></div><button id="start" class="primary" aria-describedby="start-help" disabled>Start</button><button id="pause" disabled>Pause</button><button id="stop" class="stop">Stop</button></div>
+        <div class="playback-buttons" role="group" aria-label="Playback"><div class="connection-controls"><button id="connect" class="primary" aria-label="Pair your toy" title="Pair your toy">Pair your toy</button><button id="disconnect" disabled>Disconnect</button></div><button id="start" class="primary" aria-describedby="start-help" disabled>Start</button><button id="pause" disabled>Pause</button><button id="stop" class="stop">Stop</button></div>
         <button id="transport-more" type="button" aria-expanded="false" aria-controls="transport-options" aria-label="More playback controls">More</button>
       </div>
       <div id="transport-options" class="transport-options">
