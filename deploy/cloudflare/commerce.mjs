@@ -1,11 +1,12 @@
 // Internal SQLite commerce ledger. The Worker supplies a verified reader or a verified provider postback.
+import { MAX_MONTHLY_GRANT } from "./launch-plans.mjs";
+
 const CHECKOUT_MS = 30 * 60_000;
 const STRIPE_CHECKOUT_MS = 35 * 60_000;
 const ATTRIBUTION_MS = 30 * 24 * 60 * 60_000;
 const PENDING_LIMIT = 3;
 const MAX_VALUE = 100_000_000;
 const MAX_NANO_USD = 100_000_000_000;
-const MONTHLY_NANO_USD = 2_000_000_000;
 const NANO_USD = "nano_usd";
 const DAY_MS = 86_400_000;
 const RECONCILIATION_LIMIT = 500;
@@ -49,7 +50,7 @@ function checkoutInput(value, reserve) {
   const promotion = code(value.promotionCode ?? null), affiliate = code(value.affiliateCode ?? null);
   check(matches(subject, SUBJECT) && (!reserve || matches(idempotencyKey, UUID)) && matches(plan.id, PLAN) && matches(plan.currency, CURRENCY) &&
     plan.unit === NANO_USD && ["one-time", "monthly"].includes(kind) && number(plan.amountMinor) &&
-    number(plan.credits, 1, MAX_NANO_USD) && (kind === "monthly" ? plan.currency === "USD" && plan.credits === MONTHLY_NANO_USD &&
+    number(plan.credits, 1, MAX_NANO_USD) && (kind === "monthly" ? plan.currency === "USD" && plan.credits <= MAX_MONTHLY_GRANT &&
       number(rebillAmountMinor) : plan.rebillAmountMinor === undefined) && (promotion === null || matches(promotion, CODE)) &&
     (affiliate === null || matches(affiliate, CODE)) && (expectedAmountMinor === undefined || number(expectedAmountMinor)) &&
     ["verotel", "stripe"].includes(provider));
