@@ -106,59 +106,51 @@ async function browserPage(width, account = {pendingPassword: "", savedPassword:
   return {context, page: await context.newPage(), posts, account, requestedPaths};
 }
 
-async function checkPasswordButtons() {
+async function checkPasswordFields() {
   const {context, page, posts} = await browserPage(320);
   const marker = "dummy clipboard test phrase";
-  await page.goto(origin + "/signup");
-  await expect(page.getByRole("button", {name: "Paste password"})).toBeVisible();
-  await expect(page.getByRole("button", {name: "Generate password"})).toBeVisible();
-  await context.grantPermissions(["clipboard-read", "clipboard-write"], {origin});
-  await page.goto(origin + "/beta/signup");
-  const field = page.locator("#public-register-form").getByLabel("Password", {exact: true});
-  const registerStatus = page.locator("#register-password-status");
-  const paste = page.getByRole("button", {name: "Paste password"});
-  await expect(field).toHaveAttribute("autocomplete", "new-password");
-  await page.evaluate(text => navigator.clipboard.writeText(text), marker);
-  await field.focus();
-  await field.press("Control+v");
-  await expect(field).toHaveValue(marker);
-  await field.fill("");
-  await paste.focus();
-  await paste.press("Enter");
-  await expect(field).toHaveValue(marker);
-  await expect(field).toBeFocused();
-  await expect(registerStatus).toHaveText("Password pasted.");
-  await page.getByRole("button", {name: "Show password"}).click();
-  await page.getByRole("button", {name: "Generate password"}).click();
-  await expect(field).toHaveAttribute("type", "password");
-  assert.ok(await field.evaluate(input => /^[a-z2-9]{5}(-[a-z2-9]{5}){4}$/u.test(input.value)));
-  assert.ok(await page.evaluate(() => document.querySelector("#public-register-password").value === document.querySelector("#public-confirm-password").value));
-  await expect(registerStatus).toContainText("Use Show to save it");
-  await page.getByRole("button", {name: "Show password"}).click();
-  await expect(field).toHaveAttribute("type", "text");
-  await field.fill(marker);
-  await expect(registerStatus).toBeEmpty();
-  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
-
-  await page.goto(origin + "/beta/login");
-  const login = page.locator("#public-login-form").getByLabel("Password", {exact: true});
-  const loginStatus = page.locator("#login-password-status");
-  await expect(login).toHaveAttribute("autocomplete", "current-password");
-  await expect(page.getByRole("button", {name: "Generate password"})).toHaveCount(0);
-  await page.evaluate(text => navigator.clipboard.writeText(text), marker);
-  await paste.click();
-  await expect(login).toHaveValue(marker);
-  await page.evaluate(() => navigator.clipboard.writeText(""));
-  await paste.click();
-  await expect(loginStatus).toContainText("clipboard is empty");
-  await expect(login).toBeFocused();
-  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {value: {
-    readText: () => Promise.reject(new DOMException("Dummy permission denial", "NotAllowedError")),
-  }}));
-  await paste.click();
-  await expect(loginStatus).toContainText("touch and hold");
-  await expect(login).toHaveValue(marker);
-  await expect(login).toBeFocused();
+  await context.grantPermissions(["clipboard-write"], {origin});
+  for (const path of ["/signup", "/beta/signup", "/login", "/beta/login"]) {
+    await page.goto(origin + path);
+    await expect(page.getByRole("link", {name: "SatinLore home"})).toHaveAttribute("href", "https://satinlore.com/");
+    await expect(page.getByRole("link", {name: "Back to reader"})).toHaveCount(0);
+    await expect(page.getByRole("button", {name: /paste|generate/i})).toHaveCount(0);
+    const registering = path.endsWith("/signup");
+    const field = page.getByLabel("Password", {exact: true}).filter({visible: true});
+    await expect(field).toHaveAttribute("autocomplete", registering ? "new-password" : "current-password");
+    await page.evaluate(text => navigator.clipboard.writeText(text), marker);
+    await field.press("Control+v");
+    await expect(field).toHaveValue(marker);
+    await page.getByRole("button", {name: "Show password", exact: true}).press("Enter");
+    await expect(field).toHaveAttribute("type", "text");
+    await page.getByRole("button", {name: "Hide password", exact: true}).press("Enter");
+    await expect(field).toHaveAttribute("type", "password");
+    if (registering) {
+      const confirmation = page.getByLabel("Confirm password", {exact: true});
+      await expect(confirmation).toHaveAttribute("autocomplete", "new-password");
+      await confirmation.press("Control+v");
+      await expect(confirmation).toHaveValue(marker);
+      await expect(page.locator("#public-password-help")).toHaveText("Use at least 15 characters.");
+      await page.locator("#public-register-email").fill(email);
+      await page.locator("#public-adult").check();
+      await page.getByRole("checkbox", {name: /I agree to the Terms and Conditions/}).check();
+      await field.fill("x".repeat(257));
+      await expect(field).toHaveValue("x".repeat(257));
+      await page.locator("#public-register").click();
+      await expect(page.locator("#public-account-status")).toContainText("128");
+      await field.fill(password);
+      await page.locator("#public-register").click();
+      await expect(confirmation).toBeFocused();
+      await expect(page.locator("#public-match-error")).toContainText("don’t match");
+    } else {
+      await page.locator("#public-email").fill(email);
+      await field.fill("x".repeat(257));
+      await expect(field).toHaveValue("x".repeat(257));
+      await page.locator("#public-login").click();
+      await expect(page.locator("#public-account-status")).toContainText("128");
+    }
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  }
   assert.equal(posts.length, 0);
   await context.close();
 }
@@ -167,7 +159,7 @@ async function fillRegistration(signup, address) {
   await signup.locator("#public-register-email").fill(address);
   await signup.locator("#public-register-password").fill(password);
   await signup.getByLabel("Confirm password", {exact: true}).fill(password);
-  await expect(signup.getByRole("link", {name: "Terms of Service"})).toHaveAttribute("href", "https://satinlore.com/terms");
+  await expect(signup.getByRole("link", {name: "Terms and Conditions"})).toHaveAttribute("href", "https://satinlore.com/terms");
   await expect(signup.getByRole("link", {name: "Privacy Policy", exact: true})).toHaveAttribute("href", "https://satinlore.com/privacy");
   await expect(signup.locator("#public-terms")).not.toBeChecked();
   await signup.locator("#public-adult").check();
@@ -377,7 +369,7 @@ async function checkUnavailablePairing(page, requestedPaths) {
 }
 
 try {
-  await checkPasswordButtons();
+  await checkPasswordFields();
   await checkExpiredResends();
   await checkDeviceSetupDeferral();
   const desktop = await browserPage(1440), {page, posts} = desktop;
@@ -445,6 +437,8 @@ try {
   await expect(feedback.locator("#feedback-list")).toContainText("Received");
   await feedback.close();
   await page.locator("#public-account").click();
+  await expect(page.locator("#public-account-heading")).toBeFocused();
+  await expect(page.locator("#public-account-intro")).toBeHidden();
   await page.locator("#public-sign-out").click();
   await expect(page.locator("#public-account-status")).toContainText("You’re signed out");
   await expect(page.locator("#public-email")).toHaveValue("");
