@@ -121,7 +121,8 @@ function planOption(plan, group) {
   price.textContent = cost(plan.currency, plan.amountMinor) + (plan.kind === "monthly" ? " / month" : "");
   const allowance = document.createElement("span");
   allowance.className = "billing-option-credits";
-  allowance.textContent = `${credits(plan.credits)} credits${plan.kind === "monthly" ? " per month" : ""}`;
+  const perHundred = cost(plan.currency, plan.amountMinor * 100 * NANO_USD_PER_CREDIT / plan.credits);
+  allowance.textContent = `${credits(plan.credits)} credits${plan.kind === "monthly" ? " per month" : ""} · ${perHundred} per 100 credits`;
   details.append(name, price, allowance);
 
   const label = document.createElement("label");

@@ -227,7 +227,7 @@ test("mounted beta isolates password accounts and supports a sandbox subscriptio
   assert.equal(provider, "stripe");
   const monthly = plans.find(plan => plan.kind === "monthly");
   assert.equal(monthly.amountMinor, 999);
-  assert.equal(monthly.credits, 2_000_000_000);
+  assert.equal(monthly.credits, 2_500_000_000);
   const purchase = await readJson(use(billing("checkout"), { body: { planId: monthly.id, idempotencyKey: randomUUID(),
     expectedAmountMinor: monthly.amountMinor, expectedCurrency: monthly.currency, expectedCredits: monthly.credits,
     expectedKind: monthly.kind, expectedRebillAmountMinor: monthly.rebillAmountMinor } }));
@@ -257,13 +257,13 @@ test("mounted beta isolates password accounts and supports a sandbox subscriptio
   assert.equal((await webhook({ ...invoice, id: "evt_SandboxMonthReplay" })).status, 204);
   const funded = await usage();
   assert.equal(funded.available, true);
-  assert.equal(funded.subscription.granted, 2_000_000_000);
+  assert.equal(funded.subscription.granted, 2_500_000_000);
   assert.equal(funded.subscription.used, 0);
   const analysis = await readJson(use("/beta/api/scene-analysis", { body: { cues } }));
   assert.deepEqual(analysis.labels, labels);
   assert.equal(modelCalls.length, 1);
   const spent = await usage();
   assert.equal(spent.subscription.used, 16_300);
-  assert.equal(spent.subscription.remaining, 2_000_000_000 - 16_300);
+  assert.equal(spent.subscription.remaining, 2_500_000_000 - 16_300);
   assert.equal(spent.subscription.reserved, 0);
 });

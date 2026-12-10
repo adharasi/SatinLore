@@ -1,5 +1,6 @@
 import { billingIdentity } from "./accounts.mjs";
 import { launchCommerceNamespace, readEntitlement, stripeTestRealm } from "./commerce.mjs";
+import { MAX_MONTHLY_GRANT } from "./launch-plans.mjs";
 import { analysisConfigured } from "./scene-analysis.mjs";
 
 export const LAUNCH_USAGE_PATH = "/api/account/usage";
@@ -7,7 +8,6 @@ export const LAUNCH_COST_METERING_FLAG = "LAUNCH_AI_COST_METERING_ENABLED";
 const LAUNCH_APP_CAP_SETTING = "LAUNCH_AI_APP_MONTHLY_CAP_NANO_USD";
 const UNIT = "nano_usd";
 const DEFAULT_MONTHLY_CAP = "10000000000";
-const PLAN_PERIOD_CAP = 2_000_000_000;
 // OpenAI Standard, short context: https://developers.openai.com/api/docs/pricing
 const LUNA = { input: 100, cached: 10, output: 500, write30m: 125, write12h: 250 };
 const APP_ORIGIN = "https://app.satinlore.com";
@@ -39,7 +39,7 @@ function monthEnd(now) {
 
 function validGrant(grant) {
   return exact(grant, ["id", "credits", "startsAt", "endsAt"]) && typeof grant.id === "string" && /^[a-zA-Z0-9:_.-]{1,128}$/.test(grant.id) &&
-    count(grant.credits) && grant.credits <= PLAN_PERIOD_CAP && count(grant.startsAt) && count(grant.endsAt) && grant.startsAt < grant.endsAt;
+    count(grant.credits) && grant.credits <= MAX_MONTHLY_GRANT && count(grant.startsAt) && count(grant.endsAt) && grant.startsAt < grant.endsAt;
 }
 
 function validPolicy(policy) {

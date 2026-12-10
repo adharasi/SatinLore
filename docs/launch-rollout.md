@@ -18,14 +18,31 @@ Keep both production Workers configured to build from `main`. The reader uses `a
 
 A credit represents $0.01 of measured Luna API spend. The meter counts actual billable input, cached input and output at the configured Standard GPT-6 Luna short-context rates. It reserves an upper estimate before sending a request. An uncertain request holds that reservation instead of assuming that the provider did not bill it. [Luna pricing](https://developers.openai.com/api/docs/models/gpt-6-luna)
 
-| Purchase | Customer pays | Credits | Provider budget |
-| --- | ---: | ---: | ---: |
-| SatinLore Monthly | $9.99 per month | 200 each paid month | $2.00 |
-| Starter top-up | $4.99 once | 100 | $1.00 |
-| Plus top-up | $9.49 once | 200 | $2.00 |
-| Stock-up top-up | $17.99 once | 400 | $4.00 |
+| Purchase | Customer pays | Credits | Price per 100 credits | Provider budget |
+| --- | ---: | ---: | ---: | ---: |
+| SatinLore Reader | $9.99 monthly | 250 | $4.00 | $2.50 |
+| SatinLore Plus | $19.99 monthly | 550 | $3.63 | $5.50 |
+| SatinLore Max | $29.99 monthly | 900 | $3.33 | $9.00 |
+| Starter top-up | $4.99 once | 100 | $4.99 | $1.00 |
+| Plus top-up | $9.49 once | 200 | $4.75 | $2.00 |
+| Stock-up top-up | $17.99 once | 400 | $4.50 | $4.00 |
 
-Included credits are used first and expire at the end of each paid period. Top-ups carry over. Paid Nocturne access starts at zero. Keep the catalog default to use the values above.
+All prices are USD. Any signed-in, verified account can buy a pack while purchases are open. Packs carry over. Subscription credits are spent first, expire at the end of each paid period, and renew only upon a confirmed payment. Existing $9.99/200-credit orders keep the grant stored when they checked out, including renewals and refund adjustments. The new $9.99 plan has a separate catalogue ID. Open subscriptions can be cancelled through the billing page, and a different plan can be started once that paid period ends. The reader cap currently allows 1,000 credits per UTC calendar month across all sources. The subscription cycle can cross that reset date.
+
+**Economics.** At Standard short-context rates the meter charges $0.10 per million uncached input tokens, $0.01 per million cached inputs and $0.50 per million output tokens, with separate rates for cache writes. One credit therefore covers up to 100,000 uncached input-only tokens or 20,000 output-only tokens. A real request mixes both. In the recorded v46 development run, 15 clip runs used 154 calls with $0.061706 of estimated settled provider usage, or 6.1706 credits in total. This benchmark measured excerpts and diagnostic calls. It gives no fixed words-per-credit allowance for a whole book. [Model prices](https://developers.openai.com/api/docs/models/gpt-6-luna) · [Recorded run](nocturne-discrepancy-closure.md#v46-live-results-on-14-november-2026)
+
+The following USD scenarios assume full use of the paid grant, 20% VAT included in the price where applicable and a 20% affiliate commission on the gross first payment or attributable top-up. Stripe uses the published standard UK card fee of 1.5% + £0.20 and 0.7% on subscriptions, with £0.20 modelled as $0.26. Verotel uses 15.5% on the first charge or single pack, and 17% on subsequent subscription charges. Commission on renewals is zero under the current ledger. Figures are contributions before fixed costs, welcome grants, tax on profit, refunds, FX, disputes and operating overages. Approval and actual merchant rates require separate confirmation. [Stripe UK fees](https://stripe.com/gb/pricing) · [Verotel pricing and recurring surcharge](https://www.verotel.com/en/pricechart.html) · [UK VAT rates](https://www.gov.uk/vat-rates)
+
+| Purchase | First charge, Stripe scenario | First charge, Verotel scenario | Renewal, Verotel scenario |
+| --- | ---: | ---: | ---: |
+| Reader | $3.35 | $2.28 | $4.13 |
+| Plus | $6.46 | $4.06 | $7.76 |
+| Max | $9.07 | $5.35 | $10.89 |
+| Starter top-up | $1.83 | $1.39 | — |
+| Plus top-up | $3.61 | $2.54 | — |
+| Stock-up top-up | $6.86 | $4.61 | — |
+
+The 100-credit welcome grant can cost up to $1 per verified account. For 1,000 signups, 10% average redemption costs $100, while full redemption costs $1,000. If 10% convert, those costs are $1 or $10 per payer. On first Reader payments alone at $2.28 contribution, full redemption needs about 44% paid conversion before fixed costs. Renewals and lower actual redemption change that calculation. Track grant redemption and conversion by signup cohort. Cloudflare Workers Paid starts at $5 per account per month. Standard SES outbound email starts at $0.10 per 1,000 messages plus applicable data charges. Verotel Basic lists €500 annual registration and a 10% six-month rolling reserve. Premium lists a €25 weekly fee below €1,000 weekly volume. Confirm eligibility, FlexPay and currency support before relying on an offer. [Cloudflare Workers rates](https://developers.cloudflare.com/workers/platform/pricing/) · [Amazon SES rates](https://aws.amazon.com/ses/pricing/) · [Verotel account comparison](https://www.verotel.com/en/pricechart.html)
 
 1. In the OpenAI API platform, create a production project and dedicated service-account key for this reader. Use separate test credentials and projects where possible. Add the production key to the reader Worker as a runtime secret named `OPENAI_API_KEY`. Set an OpenAI project budget and alerts. A project budget is an alert threshold and requests can continue after it is reached. Use the Worker cap below to stop new launch requests. [OpenAI project settings](https://help.openai.com/en/articles/9186755-managing-your-work-in-the-api-platform-with-projects)
 2. Set these as **Text** in Cloudflare. All monetary caps use nano-USD, with 1,000,000,000 nano-USD per $1.
