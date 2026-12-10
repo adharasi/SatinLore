@@ -1,5 +1,4 @@
 const unavailable = 'Account sign-in could not be reached. Try again.';
-const invalidPassword = 'Choose a password with 15 to 128 characters.';
 export const validCode = value => /^[0-9]{6}$/.test(value);
 export function prepareCodeEntry(field, status) {
   field.addEventListener('input', () => {
@@ -23,12 +22,18 @@ export function focusRejectedCode(field) {
   field.select();
 }
 
-export const validPassword = value => {
-  if (typeof value !== 'string' || value.length > 256 || !value.isWellFormed()) return false;
+export function passwordError(value, {existing = false} = {}) {
+  if (typeof value !== 'string' || !value.isWellFormed()) return 'Enter a valid password.';
+  const tooLong = 'Use no more than 128 characters.';
+  if (value.length > 256) return tooLong;
   const normalized = value.normalize('NFC');
   const length = [...normalized].length;
-  return length >= 15 && length <= 128 && new TextEncoder().encode(normalized).length <= 512;
-};
+  if (!existing && length < 15) return 'Use at least 15 characters.';
+  if (length > 128 || new TextEncoder().encode(normalized).length > 512) return tooLong;
+  return '';
+}
+
+export const validPassword = value => !passwordError(value);
 
 export function mountResetPasswords(document) {
   const node = id => document.getElementById(id);
@@ -122,17 +127,17 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
 
   function render() {
     const copy = {
-      login: 'Sign in with your email and password. You can read without an account.',
+      login: 'Sign in to open your saved stories.',
       forgot: 'Enter the email address you used to create your account.',
-      reset: `If you have an account for ${challengeEmail}, check your inbox for a six-digit code. It expires after 10 minutes.`,
+      reset: `If ${challengeEmail} is registered, we’ll send a six-digit code. It expires in 10 minutes.`,
     };
     node('public-account-label').textContent = session ? 'Account' : 'Sign in';
     trigger.setAttribute('aria-label', session ? 'Account, signed in' : 'Sign in');
     const accountHeading = managingPassword ? 'Change your password' : 'Your account';
-    const accountIntro = managingPassword ? 'Changing your password signs you out on all devices.' :
-      'Manage reading settings and toy presets in the reader.';
+    const accountIntro = managingPassword ? 'Changing your password signs you out on all devices.' : '';
     node('public-account-heading').textContent = session ? accountHeading : views[view][2];
     node('public-account-intro').textContent = session ? accountIntro : copy[view];
+    node('public-account-intro').hidden = session && !managingPassword;
     for (const [name, [id]] of Object.entries(views)) node(id).hidden = session || name !== view;
     node('public-account-session').hidden = !session || managingPassword;
     if (changePasswordForm) changePasswordForm.hidden = !session || !managingPassword;
@@ -141,7 +146,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
     dialog.setAttribute('aria-busy', String(busy));
   }
   function focusView() {
-    const accountFocus = managingPassword ? currentPassword : node('public-sign-out');
+    const accountFocus = managingPassword ? currentPassword : node('public-account-heading');
     if (dialog.open) (session ? accountFocus : views[view][1]).focus();
   }
   function clearChallenge() {
@@ -196,7 +201,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
     challenge = value.challenge; challengeEmail = address;
     resetCode.value = ''; resetCode.ariaInvalid = 'false';
     waitToResend(value.resendAfter || 60);
-    showView('reset', '', 'If the email doesn’t arrive, check your spam folder or request another code after a minute.');
+    showView('reset', '', 'Check your spam folder or request a new code after a minute.');
   }
   function submit(id, handler) {
     node(id)?.addEventListener('submit', event => { event.preventDefault(); return handler(); });
@@ -206,6 +211,8 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
   submit('public-login-form', () => {
     const address = email.value.trim();
     if (!address || !password.value) return;
+    const problem = passwordError(password.value, {existing: true});
+    if (problem) { status.textContent = problem; password.focus(); return; }
     return perform(() => request('login', {email: address, password: password.value, remember: remember.checked}), async (value, current) => {
       if (value?.authenticated !== true || !Number.isSafeInteger(value.expiresAt)) throw new Error();
       clearForm();
@@ -225,7 +232,8 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
   });
   submit('public-reset-form', () => {
     if (!challenge || !validCode(resetCode.value)) return;
-    if (!validPassword(resetPassword.value)) { status.textContent = invalidPassword; resetPassword.focus(); return; }
+    const problem = passwordError(resetPassword.value);
+    if (problem) { status.textContent = problem; resetPassword.focus(); return; }
     if (!resetPasswords.matches()) return;
     return perform(() => request('reset', {challenge, code: resetCode.value, password: resetPassword.value}), value => {
       if (value?.reset !== true) throw new Error();
@@ -239,7 +247,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
     if (!challenge || !canResend) return;
     const address = challengeEmail;
     return perform(() => request('resend', {challenge, email: address}), value => useChallenge(value, address), error => {
-      if (error?.status === 401) showView('forgot', address, 'Request a fresh reset code for this email address.');
+      if (error?.status === 401) showView('forgot', address, 'Check your email address and request a fresh code.');
     });
   }
   click('public-show-forgot', () => showView('forgot', email.value));
@@ -251,7 +259,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
       clearForm(); status.textContent = message; render(); focusView();
     });
   }
-  click('public-sign-out', () => signOut(() => request('logout', {}), 'You’re signed out. You can still read.'));
+  click('public-sign-out', () => signOut(() => request('logout', {}), 'You’re signed out.'));
   click('public-sign-out-all', () => signOut(() => request('logout-all', {}), 'You’re signed out on all devices.'));
   click('public-show-change-password', () => {
     if (!session || !changePasswordForm) return;
@@ -264,7 +272,8 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
   submit('public-change-password-form', () => {
     if (!session || !managingPassword || !currentPassword.value) return;
     const current = currentPassword.value, password = newPassword.value;
-    if (!validPassword(password)) { status.textContent = invalidPassword; newPassword.focus(); return; }
+    const problem = passwordError(password);
+    if (problem) { status.textContent = problem; newPassword.focus(); return; }
     if (current.normalize('NFC') === password.normalize('NFC')) {
       status.textContent = 'Choose a password different from your current password.'; newPassword.focus(); return;
     }

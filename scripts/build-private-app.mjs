@@ -51,7 +51,9 @@ for (const [source, target] of entries) {
     if (source === "help.html") checked = checked.replace(
       '<a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noopener">OpenAI’s data controls</a>', "");
     if (source === "signup.html") checked = checked
-      .replace('<a href="https://satinlore.com/terms" target="_blank" rel="noopener">Terms of Service</a>', "")
+      .replace('<a class="signup-brand" href="https://satinlore.com/" aria-label="SatinLore home">', "")
+      .replace('<a href="https://satinlore.com/contact" target="_blank" rel="noopener">Contact support</a>', "")
+      .replace('<a href="https://satinlore.com/terms" target="_blank" rel="noopener">Terms and Conditions</a>', "")
       .replace('<a href="https://satinlore.com/privacy" target="_blank" rel="noopener">Privacy Policy</a>', "");
     if (source === "billing.html") checked = checked
       .replace('<a href="https://satinlore.com/terms" target="_blank" rel="noopener">terms</a>', "")
