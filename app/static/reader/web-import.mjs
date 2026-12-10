@@ -100,7 +100,8 @@ export function extractDownloadedStory(html, { parser = globalThis.DOMParser } =
   const content = document.querySelector("#satinlore-file-root")?.content;
   if (!content) throw new Error("This HTML download could not be read. Paste its story text instead.");
   const title = content.querySelector("h2.title, #preface h1")?.textContent || "Imported story";
-  const prose = [...content.querySelectorAll("#chapters > .userstuff:not(.notes), #chapters > .chapter > .userstuff:not(.notes)")].filter(node => !node.parentElement?.closest(".userstuff"));
+  const proseSelector = "#chapters > .userstuff:not(.notes), #chapters > .chapter > .userstuff:not(.notes)";
+  const prose = [...content.querySelectorAll(proseSelector)].filter(node => !node.parentElement?.closest(proseSelector));
   if (!prose.length) throw new Error("Choose the HTML file from AO3's Download menu, or paste the story text instead.");
   const sections = [];
   for (const node of prose) {

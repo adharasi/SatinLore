@@ -8,6 +8,8 @@ There are separate gates: **S** for the software experience and **H** for physic
 
 The launch branch serves physical pairing and reading on the app homepage. The separate [private launch preview](beta-preview.md) at `/beta/` runs accounts, Stripe sandbox checkout, token metering, founder billing admin and the simulator behind a dedicated Access audience and an approved tester policy. The local test build and separately authorised recording and Alpha environments retain their workflows. The [launch runbook](launch-rollout.md) covers production deployment after the beta, merchant, email and physical device checks.
 
+The reader accepts a local AO3 HTML download containing multiple chapters and keeps their prose in order. A Chromium regression check uses an original two-chapter fixture with the markup from AO3’s download template.
+
 ## Defaults and contextual Nocturne — 5 November 2026
 
 The next source phase applies Continuous background, Follow scene rhythm and Steady hold to absent experience preferences, preserving existing explicit choices and all current limits. The neutral dispatched-output harness compares these defaults with story-following and continuing scene-rhythm conditions, including long dwell, connective text, hard quiet, seek, explicit restart and lower/zero limits. Its measured gaps still include the existing Stop-before-reduction behavior; commanded means differ and no preference winner is inferred.
