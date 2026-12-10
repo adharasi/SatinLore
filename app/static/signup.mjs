@@ -9,6 +9,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
   const node = id => document.getElementById(id);
   const status = node("public-account-status"), heading = node("public-account-heading"), intro = node("public-account-intro");
   const registrationEmail = node("public-register-email"), registrationPassword = node("public-register-password");
+  const confirmation = node("public-confirm-password"), terms = node("public-terms");
   const adult = node("public-adult"), code = node("public-code"), resend = node("public-resend-code");
   const email = node("public-email"), password = node("public-password"), remember = node("public-remember");
   const forgotEmail = node("public-forgot-email"), resetCode = node("public-reset-code"), resetPassword = node("public-reset-password");
@@ -44,6 +45,51 @@ export function mountSignupPage({document, window, request = (action, body) => r
   const accountSuffix = billing || feedback ? `?${continuation}` : "";
   const destination = appPath(billing ? `/billing${billingSuffix}` : feedback ? "/support" : "/", document);
   let view = initialView, challenge = "", challengeEmail = "", busy = false, canResend = false, timer;
+  let passwordEdit = 0;
+
+  node("register-password-actions").hidden = false;
+  node("confirm-paste").hidden = false;
+  node("login-paste").hidden = false;
+  function fillPassword(field, value) {
+    field.value = value;
+    field.dispatchEvent(new window.Event("input", {bubbles: true}));
+    field.focus();
+  }
+  for (const [name, field, form] of [["register", registrationPassword, "register"], ["confirm", confirmation, "register"], ["login", password, "login"]]) {
+    const paste = node(name + "-paste"), notice = node(name + "-password-status");
+    actions.push(paste);
+    field.addEventListener("input", () => { passwordEdit++; notice.textContent = ""; });
+    paste.addEventListener("click", async () => {
+      const edit = ++passwordEdit;
+      let text;
+      try { text = await window.navigator.clipboard.readText(); }
+      catch { /* Browser permissions can require pasting directly into the input. */ }
+      if (edit !== passwordEdit || view !== form || busy) return;
+      if (!text) {
+        field.focus();
+        notice.textContent = text === "" ? "Your browser clipboard is empty. Copy your password, then paste it in this field."
+          : "Paste in the password field using your keyboard, or touch and hold the field and choose Paste.";
+        return;
+      }
+      fillPassword(field, text);
+      notice.textContent = "Password pasted.";
+    });
+  }
+  const generate = node("register-generate");
+  if (typeof window.crypto?.getRandomValues === "function") {
+    generate.hidden = false;
+    actions.push(generate);
+    generate.addEventListener("click", () => {
+      const alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
+      const bytes = window.crypto.getRandomValues(new Uint8Array(25));
+      const characters = Array.from(bytes, byte => alphabet[byte % alphabet.length]).join("");
+      revealPassword(false);
+      const generated = characters.match(/.{5}/gu).join("-");
+      fillPassword(confirmation, generated);
+      fillPassword(registrationPassword, generated);
+      node("register-password-status").textContent = "Password generated. Use Show to save it in your password manager before creating your account.";
+    });
+  }
 
   function report(message, error = false) {
     status.textContent = message;
@@ -64,7 +110,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
       node("signup-heading-lead").textContent = title.slice(0, lastWord);
       node("signup-heading-accent").textContent = title.slice(lastWord);
     }
-    if (view === "verify") intro.textContent = `Check ${challengeEmail} for a six-digit code. It expires after 10 minutes.`;
+    if (view === "verify") intro.textContent = `Check ${challengeEmail} for a six-digit code. Enter it within 10 minutes to finish signup. New readers get 100 free credits.`;
     else if (view === "reset") intro.textContent = `If an account uses ${challengeEmail}, its inbox will receive a six-digit code. The code expires after 10 minutes.`;
     else intro.textContent = forms[view][3];
     document.title = `${title.replace(/\.$/u, "")} | SatinLore`;
@@ -72,6 +118,9 @@ export function mountSignupPage({document, window, request = (action, body) => r
     resend.disabled = resetResend.disabled = busy || !canResend;
   }
   function show(nextView, message = "") {
+    passwordEdit++;
+    node("register-password-status").textContent = node("login-password-status").textContent = "";
+    node("confirm-password-status").textContent = "";
     revealPassword(false);
     view = nextView;
     report(message);
@@ -85,6 +134,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
   }
   async function perform(message, operation) {
     if (busy) return;
+    passwordEdit++;
     busy = true; report(message); render();
     try { await operation(); }
     catch (error) {
@@ -96,7 +146,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
   function useChallenge(value, address, nextView) {
     if (typeof value?.challenge !== "string" || !value.challenge || value.challenge.length > 512) throw Error();
     challenge = value.challenge; challengeEmail = address;
-    registrationPassword.value = ""; code.value = ""; adult.checked = false;
+    registrationPassword.value = ""; confirmation.value = ""; code.value = ""; adult.checked = false; terms.checked = false;
     resetCode.value = ""; resetPassword.value = "";
     waitToResend(value.resendAfter || 60);
     show(nextView, "If the code doesn’t arrive, check your spam folder or request another code after a minute.");
@@ -123,8 +173,14 @@ export function mountSignupPage({document, window, request = (action, body) => r
     if (!validPassword(registrationPassword.value)) {
       report("Choose a password with 15 to 128 characters.", true); registrationPassword.focus(); return;
     }
+    if (confirmation.value.normalize("NFC") !== registrationPassword.value.normalize("NFC")) {
+      report("Your passwords don’t match. Enter the same password in both fields.", true); confirmation.focus(); return;
+    }
+    if (!terms.checked) {
+      report("Agree to the Terms of Service to create your account.", true); terms.focus(); return;
+    }
     return perform("Sending your verification code…", async () => {
-      const value = await request("register", {email: address, password: registrationPassword.value, adult: true});
+      const value = await request("register", {email: address, password: registrationPassword.value, adult: true, acceptedTermsVersion: terms.value});
       useChallenge(value, address, "verify");
     });
   });

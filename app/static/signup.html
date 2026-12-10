@@ -25,15 +25,26 @@
     </figure>
     <section id="account-panel" class="signup-card" aria-labelledby="public-account-heading" hidden>
       <h1 id="public-account-heading"><span id="signup-heading-lead">Create your </span><em id="signup-heading-accent">account.</em></h1>
-      <p id="public-account-intro" class="signup-intro">Start reading for free with a story of your own.</p>
+      <p id="public-account-intro" class="signup-intro">Verify your email to get 100 free credits with your new account.</p>
       <form id="public-register-form" method="post">
         <label for="public-register-email">Email address</label>
         <input id="public-register-email" name="email" placeholder="you@example.com" autocapitalize="none" spellcheck="false" type="email" autocomplete="username" maxlength="254" required>
         <label for="public-register-password">Password</label>
         <div class="signup-password"><input id="public-register-password" name="password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="public-password-help" required>
           <button id="signup-show-password" class="signup-show" aria-controls="public-register-password" aria-pressed="false" aria-label="Show password" type="button" hidden>Show</button></div>
-        <p id="public-password-help" class="note">Use 15 to 128 characters.</p>
+        <p id="public-password-help" class="note">Use 15 to 128 characters. Try a few unrelated words with spaces.</p>
+        <div id="register-password-actions" class="signup-actions" hidden>
+          <button id="register-paste" class="quiet-button" type="button" aria-controls="public-register-password">Paste password</button>
+          <button id="register-generate" class="quiet-button" type="button" aria-controls="public-register-password" hidden>Generate password</button>
+        </div>
+        <p id="register-password-status" class="signup-status" role="status"></p>
+        <label for="public-confirm-password">Confirm password</label>
+        <input id="public-confirm-password" name="confirm-password" type="password" autocomplete="new-password" maxlength="256" required>
+        <button id="confirm-paste" class="quiet-button" type="button" aria-controls="public-confirm-password" hidden>Paste confirmation</button>
+        <p id="confirm-password-status" class="signup-status" role="status"></p>
         <label class="signup-check"><input id="public-adult" type="checkbox" required> I am 18 or older.</label>
+        <label class="signup-check"><input id="public-terms" name="acceptedTermsVersion" value="2026-12-10" type="checkbox" aria-describedby="public-legal-links" required> I agree to the Terms of Service.</label>
+        <p id="public-legal-links" class="note"><a href="https://satinlore.com/terms" target="_blank" rel="noopener">Terms of Service</a> · <a href="https://satinlore.com/privacy" target="_blank" rel="noopener">Privacy Policy</a></p>
         <button id="public-register" type="submit" class="primary signup-primary">Create free account</button>
       </form>
       <form id="public-code-form" method="post" hidden>
@@ -47,6 +58,8 @@
         <input id="public-email" name="email" type="email" autocomplete="username" maxlength="254" required>
         <label for="public-password">Password</label>
         <input id="public-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+        <button id="login-paste" class="quiet-button" type="button" aria-controls="public-password" hidden>Paste password</button>
+        <p id="login-password-status" class="signup-status" role="status"></p>
         <label class="signup-check"><input id="public-remember" type="checkbox"> Keep me signed in for 30 days</label>
         <button id="public-login" type="submit" class="primary signup-primary">Sign in</button>
         <button id="public-show-forgot" class="quiet-button" type="button">Forgot password?</button>
