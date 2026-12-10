@@ -32,6 +32,13 @@ function boot({saved = null, dark = false, blocked = false, defaultDark = false}
     os(value) { media.matches = value; media.change(); }};
 }
 
+test("hosted account, reading, billing and review documents request the dark first-visit theme", () => {
+  for (const page of ["index", "signup", "help", "feedback", "billing", "billing-admin", "beta-admin", "feedback-admin"]) {
+    const html = readFileSync(new URL(`../app/static/${page}.html`, import.meta.url), "utf8");
+    assert.match(html, /<html\b[^>]*data-appearance-default="dark"/, page);
+  }
+});
+
 test("reader dark default pre-paints without overriding an explicit browser preference", () => {
   assert.equal(boot({defaultDark: true}).root.dataset.theme, "dark");
   assert.equal(boot({defaultDark: true, saved: "light"}).root.dataset.theme, "light");
