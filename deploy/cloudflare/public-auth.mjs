@@ -14,6 +14,7 @@ const CODE_LIFETIME = 10 * MINUTE;
 const SESSION_LIFETIME = 12 * HOUR;
 const REMEMBERED_LIFETIME = 30 * DAY;
 const RESEND_DELAY = MINUTE;
+export const REGISTRATION_TERMS_VERSION = "2026-12-10";
 const SCRYPT_COST = Object.freeze({ N: 32_768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 });
 const MAX_PENDING_HASHES = 4;
 const HEX = /^[a-f0-9]{64}$/;
@@ -26,6 +27,7 @@ const randomToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const json = (body, status = 200, headers) => Response.json(body, { status, headers });
 const unavailable = () => json({ error: "Email sign-in is temporarily unavailable. Try again shortly." }, 503);
 const invalidCode = () => json({ error: "This code is incorrect, expired, or already used. Request a new code if needed." }, 401);
+const termsChanged = () => json({ error: "Start signup again to review the current Terms of Service." }, 409);
 const invalidPassword = () => json({ error: "Use a password of 15 to 128 characters (up to 512 bytes)." }, 400);
 const unauthenticated = () => json({ error: "The email or password did not match. Check your details or reset your password." }, 401);
 const sessionRequired = () => json({ error: "Sign in to SatinLore again to continue." }, 401);
@@ -163,7 +165,10 @@ async function requestIdentity(config, request, email) {
 }
 
 async function startEmailChallenge(action, body, request, config, emailFetcher, ctx) {
-  const email = exact(body, ...(action === "register" ? ["email", "password", "adult"] : action === "resend" ? ["challenge", "email"] : ["email"]))
+  if (action === "register" && body?.acceptedTermsVersion !== REGISTRATION_TERMS_VERSION) {
+    return json({ error: "Open the current signup page and agree to the Terms of Service." }, 400);
+  }
+  const email = exact(body, ...(action === "register" ? ["email", "password", "adult", "acceptedTermsVersion"] : action === "resend" ? ["challenge", "email"] : ["email"]))
     ? emailAddress(body.email) : null;
   if (!email) return json({ error: "Enter a valid email address." }, 400);
   if (action === "register" && body.adult !== true) return json({ error: "Confirm that you are 18 or older." }, 400);
@@ -177,9 +182,11 @@ async function startEmailChallenge(action, body, request, config, emailFetcher, 
   ]);
   const reserved = await authStore(config, "password/start", { ...identity, challenge, codeHash,
     purpose: action === "register" ? "verify" : action === "forgot" ? "reset" : "resend",
+    ...(action === "register" ? { acceptedTermsVersion: body.acceptedTermsVersion } : {}),
     ...(action === "resend" ? { previous: body.challenge } : {}),
   });
   if (reserved.status === 401) return invalidCode();
+  if (reserved.status === 409) return termsChanged();
   if (reserved.status === 429) return quotaResponse(reserved, "Too many codes were requested. Wait a little and try again.");
   if (!reserved.ok) return unavailable();
   const { purpose, send } = await reserved.json();
@@ -215,6 +222,7 @@ async function finishEmailChallenge(purpose, body, env, config) {
   const codeHash = await authenticateValue(config.key, "email-code", `${challenge}:${body.code}`);
   const checked = await authStore(config, "password/check", { challenge, codeHash, purpose });
   if (checked.status === 401) return invalidCode();
+  if (checked.status === 409) return termsChanged();
   if (!checked.ok) return unavailable();
   const { subject, issuedAt, expiresAt } = await checked.json();
   let update = { challenge };
@@ -226,6 +234,7 @@ async function finishEmailChallenge(purpose, body, env, config) {
   }
   const committed = await authStore(config, `password/${reset ? "reset" : "register"}`, update);
   if (committed.status === 401) return invalidCode();
+  if (committed.status === 409) return termsChanged();
   if (!committed.ok) return unavailable();
   return reset ? json({ reset: true }, 200, { "Set-Cookie": readerCookie(config) }) : json({ verified: true });
 }
@@ -333,6 +342,10 @@ export class PublicReaderAuth {
       attempts INTEGER NOT NULL DEFAULT 0, claimed INTEGER NOT NULL DEFAULT 0, salt TEXT, password_hash TEXT)`);
     this.sql.exec("CREATE INDEX IF NOT EXISTS password_challenge_subject ON password_challenges(subject, purpose)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS password_credentials (subject TEXT PRIMARY KEY, salt TEXT NOT NULL, digest TEXT NOT NULL)");
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS challenge_terms (
+      id TEXT PRIMARY KEY REFERENCES password_challenges(id) ON DELETE CASCADE, version TEXT NOT NULL)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS registration_terms (
+      subject TEXT PRIMARY KEY REFERENCES password_credentials(subject) ON DELETE CASCADE, version TEXT NOT NULL, accepted_at INTEGER NOT NULL)`);
     this.sql.exec("CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, subject TEXT NOT NULL, expires INTEGER NOT NULL)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS session_subject ON sessions(subject, expires)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS reader_generations (subject TEXT PRIMARY KEY, generation TEXT NOT NULL)");
@@ -398,12 +411,14 @@ export class PublicReaderAuth {
     finally { this.pendingHashes--; }
   }
   start(body, now) {
+    if (body.purpose === "verify" && body.acceptedTermsVersion !== REGISTRATION_TERMS_VERSION) return json({}, 400);
     if (!HEX.test(body.challenge) || !SUBJECT.test(body.subject) || !HEX.test(body.client) || !HEX.test(body.codeHash) ||
         !["verify", "reset", "resend"].includes(body.purpose)) return json({}, 400);
     return this.storage.transactionSync(() => {
-      const previous = body.purpose === "resend" && this.sql.exec(`SELECT purpose, issued, salt, password_hash FROM password_challenges
-        WHERE id = ? AND subject = ? AND expires > ? AND claimed = 0`, body.previous, body.subject, now).toArray()[0];
+      const previous = body.purpose === "resend" && this.sql.exec(`SELECT purpose, issued, salt, password_hash, t.version FROM password_challenges p
+        LEFT JOIN challenge_terms t ON t.id = p.id WHERE p.id = ? AND subject = ? AND expires > ? AND claimed = 0`, body.previous, body.subject, now).toArray()[0];
       if (body.purpose === "resend" && (!previous || (previous.purpose === "verify" && !previous.salt))) return json({}, 401);
+      if (previous?.purpose === "verify" && previous.version !== REGISTRATION_TERMS_VERSION) return json({}, 409);
       const blocked = this.consumeQuota([
         [`resend:${body.subject}`, 1, RESEND_DELAY], [`address:${body.subject}`, 5, HOUR],
         [`client:${body.client}`, 12, HOUR], ["total-hour", 100, HOUR], ["total-day", 1000, DAY],
@@ -414,6 +429,8 @@ export class PublicReaderAuth {
       this.sql.exec(`INSERT INTO password_challenges (id, subject, purpose, digest, issued, expires, salt, password_hash)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, body.challenge, body.subject, purpose, body.codeHash, previous?.issued ?? now,
       now + CODE_LIFETIME, previous?.salt ?? null, previous?.password_hash ?? null);
+      if (purpose === "verify") this.sql.exec("INSERT INTO challenge_terms (id, version) VALUES (?, ?)",
+        body.challenge, previous ? previous.version : body.acceptedTermsVersion);
       return json({ purpose, send: purpose === "verify" || Boolean(this.credential(body.subject)) }, 201);
     });
   }
@@ -432,8 +449,9 @@ export class PublicReaderAuth {
   check(body, now) {
     if (![body.challenge, body.codeHash].every(value => HEX.test(value)) || !["verify", "reset"].includes(body.purpose)) return json({}, 400);
     return this.storage.transactionSync(() => {
-      const challenge = this.sql.exec(`SELECT subject, digest, attempts, issued, expires, salt FROM password_challenges
-        WHERE id = ? AND expires > ? AND purpose = ? AND claimed = 0`, body.challenge, now, body.purpose).toArray()[0];
+      const challenge = this.sql.exec(`SELECT subject, digest, attempts, issued, expires, salt, t.version FROM password_challenges p
+        LEFT JOIN challenge_terms t ON t.id = p.id WHERE p.id = ? AND expires > ? AND purpose = ? AND claimed = 0`,
+      body.challenge, now, body.purpose).toArray()[0];
       if (!challenge) return json({}, 401);
       if (!constantTimeMatch(challenge.digest, body.codeHash)) {
         if (challenge.attempts >= 4) this.sql.exec("DELETE FROM password_challenges WHERE id = ?", body.challenge);
@@ -441,6 +459,7 @@ export class PublicReaderAuth {
         return json({}, 401);
       }
       if (body.purpose === "verify" ? !challenge.salt : !this.credential(challenge.subject)) return json({}, 401);
+      if (body.purpose === "verify" && challenge.version !== REGISTRATION_TERMS_VERSION) return json({}, 409);
       this.sql.exec("UPDATE password_challenges SET claimed = 1 WHERE id = ?", body.challenge);
       return json({ subject: challenge.subject, expiresAt: challenge.expires, issuedAt: challenge.issued });
     });
@@ -448,9 +467,10 @@ export class PublicReaderAuth {
   async commitPassword(body, purpose, now) {
     const reset = purpose === "reset";
     if (!HEX.test(body.challenge) || (reset && !HEX.test(body.proof))) return json({}, 400);
-    const claim = this.sql.exec(`SELECT subject, salt, password_hash FROM password_challenges
-      WHERE id = ? AND purpose = ? AND expires > ? AND claimed = 1`, body.challenge, purpose, now).toArray()[0];
+    const claim = this.sql.exec(`SELECT subject, salt, password_hash, issued, t.version FROM password_challenges p
+      LEFT JOIN challenge_terms t ON t.id = p.id WHERE p.id = ? AND purpose = ? AND expires > ? AND claimed = 1`, body.challenge, purpose, now).toArray()[0];
     if (!claim) return json({}, 401);
+    if (!reset && claim.version !== REGISTRATION_TERMS_VERSION) return json({}, 409);
     const salt = reset ? randomToken() : claim.salt;
     const passwordHash = reset ? await this.hashPassword(body.proof, salt) : claim.password_hash;
     if (!passwordHash) return json({}, 503);
@@ -463,6 +483,10 @@ export class PublicReaderAuth {
       } else {
         // A new email verification can enroll a pre-existing passwordless account but can never replace a password.
         this.sql.exec("INSERT INTO password_credentials VALUES (?, ?, ?) ON CONFLICT(subject) DO NOTHING", claim.subject, salt, passwordHash);
+        const insertedCredential = this.sql.exec("SELECT changes() AS count").one().count === 1;
+        if (insertedCredential) {
+          this.sql.exec("INSERT INTO registration_terms (subject, version, accepted_at) VALUES (?, ?, ?)", claim.subject, claim.version, claim.issued);
+        }
       }
       return json({});
     });

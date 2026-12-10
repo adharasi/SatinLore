@@ -1,3 +1,4 @@
+import { REGISTRATION_TERMS_VERSION } from "../deploy/cloudflare/public-auth.mjs";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import test from "node:test";
@@ -193,10 +194,10 @@ test("mounted beta isolates password accounts and supports a sandbox subscriptio
   const stageAuth = (path, body, options) => beta("/beta/api/auth/" + path, { body, ...options });
   const liveAuth = (path, body) => productionRequest("/api/auth/" + path, { body });
   const credentials = email => ({ email, password, remember: true });
-  assert.equal((await stageAuth("register", { email: tester, password, adult: true }, { source: "https://outside.example.test" })).status, 403);
+  assert.equal((await stageAuth("register", { email: tester, password, adult: true, acceptedTermsVersion: REGISTRATION_TERMS_VERSION }, { source: "https://outside.example.test" })).status, 403);
   assert.equal(codes.size, 0);
   async function enroll(auth, email) {
-    const { challenge } = await readJson(auth("register", { email, password, adult: true }), 202);
+    const { challenge } = await readJson(auth("register", { email, password, adult: true, acceptedTermsVersion: REGISTRATION_TERMS_VERSION }), 202);
     assert.match(challenge, /^[a-f0-9]{64}$/);
     assert.match(codes.get(email), /^\d{6}$/);
     assert.equal((await auth("login", credentials(email))).status, 401);

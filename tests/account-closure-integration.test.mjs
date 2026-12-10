@@ -1,3 +1,4 @@
+import { REGISTRATION_TERMS_VERSION } from "../deploy/cloudflare/public-auth.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -103,7 +104,7 @@ test("deleting a paid account confirms cancellation, preserves billing history a
     return response;
   }
   async function enroll() {
-    const { challenge } = await readJson(api("auth/register", { email, password, adult: true }), 202);
+    const { challenge } = await readJson(api("auth/register", { email, password, adult: true, acceptedTermsVersion: REGISTRATION_TERMS_VERSION }), 202);
     assert.match(code, /^\d{6}$/);
     await readJson(api("auth/verify", { challenge, code }));
     const login = await api("auth/login", { email, password, remember: false });

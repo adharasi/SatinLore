@@ -149,7 +149,9 @@ try {
   await expect(page.locator("#workspace-header, #draft-story, script[src$='/app.mjs']")).toHaveCount(0);
   await page.locator("#public-register-email").fill(email);
   await page.locator("#public-register-password").fill(password);
+  await page.locator("#public-confirm-password").fill(password);
   await page.locator("#public-adult").check();
+  await page.locator("#public-terms").check();
   await page.locator("#public-register").click();
   await expect(page.locator("#public-code")).toBeVisible();
   assert.equal(codes.length, 1);
