@@ -50,7 +50,10 @@ for (const [source, target] of entries) {
     // controls. It is not an external script, image, style or network permission.
     const checked = source === "help.html" ? content.replace(
       '<a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noopener">OpenAI’s data controls</a>', "") : content;
-    if (source !== "device-bridge.html" && /device-check|device-bridge|lovense\.mjs|https?:\/\//i.test(checked)) throw new Error("The hosted document references a non-reader surface.");
+    const checkedNavigation = source === "billing.html" ? checked
+      .replace('<a href="https://satinlore.com/terms" target="_blank" rel="noopener">terms</a>', "")
+      .replace('<a href="https://satinlore.com/refunds" target="_blank" rel="noopener">cancellation and refund policy</a>', "") : checked;
+    if (source !== "device-bridge.html" && /device-check|device-bridge|lovense\.mjs|https?:\/\//i.test(checkedNavigation)) throw new Error("The hosted document references a non-reader surface.");
     for (const [, reference] of content.matchAll(/\b(?:src|href)=["'](\/[^"']+)["']/gu)) {
       if ((!betaOnlyPaths.has(target) && betaOnlyPaths.has(reference)) || alphaSessionPaths.has(reference)) {
         throw new Error(`The hosted document ${source} loads a protected dependency directly: ${reference}.`);
