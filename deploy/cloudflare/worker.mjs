@@ -145,7 +145,9 @@ export async function verifyFounder(request, config, keyResolver) {
       algorithms: ["RS256"], issuer: config.issuer, audience: config.audience,
       requiredClaims: ["exp", "iat", "sub", "email"],
     });
-    if (config.appBeta && Array.isArray(payload.aud) && payload.aud.length !== 1) return denied("multiple_audiences");
+    // jwtVerify requires the configured audience to match a member. Other recipients must also be valid strings.
+    if (config.appBeta && Array.isArray(payload.aud) &&
+        !payload.aud.every(value => typeof value === "string" && value.length > 0)) return denied("audience");
     const now = Math.floor(Date.now() / 1000);
     if (payload.type !== "app") return denied("token_type");
     if (typeof payload.sub !== "string" || !payload.sub || payload.sub.length > 512) return denied("identity");
