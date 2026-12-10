@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import test from "node:test";
+import {REGISTRATION_TERMS_VERSION} from "../deploy/cloudflare/public-auth.mjs";
 import {mountSignupPage} from "../app/static/signup.mjs";
-import {signupPath} from "../app/static/reader/public-account.mjs";
+import {signupPath, validPassword} from "../app/static/reader/public-account.mjs";
 
 const page = readFileSync(new URL("../app/static/signup.html", import.meta.url), "utf8");
 const address = "reader@example.invalid", passphrase = "river lantern paper clock";
@@ -24,6 +25,8 @@ function fixture({base = "/beta", billing = true, search = "", pathname = "/sign
     if (billing && selector.includes("satinlore-launch-usage")) return {content: "enabled"};
     return null;
   }};
+  node("terms").value = page.match(/id="public-terms"[^>]+?value="([^"]+)"/u)[1];
+  assert.equal(node("terms").value, REGISTRATION_TERMS_VERSION);
   const window = {location: {pathname, search, replace: path => destinations.push(path)}, crypto: {randomUUID: () => "session-event"},
     localStorage: {setItem: (...args) => writes.push(args)}};
   mountSignupPage({document, window, fetchSession: async () => Response.json({authenticated: session, expiresAt: Date.now() + 60_000}),
@@ -44,6 +47,16 @@ function fixture({base = "/beta", billing = true, search = "", pathname = "/sign
     }});
   return {node, calls, destinations, writes, nodes, timers, active: () => active};
 }
+
+test("password guidance matches the server limits after Unicode normalization", () => {
+  assert.equal(validPassword("x".repeat(14)), false);
+  assert.equal(validPassword("x".repeat(15)), true);
+  assert.equal(validPassword("🔐".repeat(128)), true);
+  assert.equal(validPassword("x".repeat(129)), false);
+  assert.equal(validPassword("e\u0301".repeat(14)), false);
+  assert.equal(validPassword("e\u0301".repeat(15)), true);
+  assert.equal(validPassword("a".repeat(15) + "\ud800"), false);
+});
 
 test("beta registration keeps the reader out of view and verifies the address before sign-in", async () => {
   const {node, calls, destinations, writes, nodes, timers, active} = fixture({search: `?ref=fixture&order=${order}&next=billing`});
@@ -67,7 +80,17 @@ test("beta registration keeps the reader out of view and verifies the address be
   assert.deepEqual(calls, []);
   node("register-password").value = passphrase;
   await node("register-form").dispatch("submit");
-  assert.deepEqual(calls.at(-1), {action: "register", body: {email: address, password: passphrase, adult: true}});
+  assert.match(node("account-status").textContent, /passwords don’t match/);
+  assert.equal(active(), "public-confirm-password");
+  node("confirm-password").value = passphrase;
+  await node("register-form").dispatch("submit");
+  assert.match(node("account-status").textContent, /Terms of Service/);
+  assert.deepEqual(calls, []);
+  node("terms").checked = true;
+  await node("register-form").dispatch("submit");
+  assert.deepEqual(calls.at(-1), {action: "register", body: {email: address, password: passphrase, adult: true, acceptedTermsVersion: REGISTRATION_TERMS_VERSION}});
+  assert.equal(node("confirm-password").value, "");
+  assert.equal(node("terms").checked, false);
   assert.equal(node("register-password").value, "");
   assert.equal(node("register-form").hidden, true);
   assert.equal(node("code-form").hidden, false);
