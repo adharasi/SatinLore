@@ -37,8 +37,10 @@ const PUBLIC_DOCUMENTS = new Set(["/index.html", "/help.html", "/feedback.html",
 const launchUsageEnabled = env => env[LAUNCH_COST_METERING_FLAG] === "true";
 const LAUNCH_ADMIN_DOCUMENTS = new Map([["/billing-admin", "/billing-admin.html"], ["/billing-admin.html", "/billing-admin.html"],
   ["/billing-admin/app.mjs", "/billing-admin/app.mjs"]]);
-const PUBLIC_ASSET_PATHS = new Set(PRIVATE_ASSET_PATHS.filter(path => PUBLIC_DOCUMENTS.has(path) ||
-  (path.startsWith("/static/") && !BETA_ONLY_ASSETS.has(path) && !BETA_ADMIN_PATHS.has(path))));
+const PUBLIC_ASSET_PATHS = new Set(PRIVATE_ASSET_PATHS.filter(path =>
+  (PUBLIC_DOCUMENTS.has(path) && path !== "/index.html") ||
+  (path.startsWith("/static/") && path !== "/static/app.mjs" && path !== "/static/billing.mjs" &&
+    !BETA_ONLY_ASSETS.has(path) && !BETA_ADMIN_PATHS.has(path))));
 const EMAIL = /^[^\s@<>]+@[^\s@<>]+\.[a-zA-Z]{2,}$/;
 const cachedKeys = new Map();
 const FEEDBACK_METHODS = new Map([
@@ -215,7 +217,26 @@ async function handleLovense(request, env, { config, session, reverify, lovenseF
   }
 }
 
-async function serveAsset(request, env, path, { origin = APP_ORIGIN, alphaPage = false, alphaAdmin = false, publicAuth = false } = {}) {
+function readerSignIn(url, { signup = false, billing = false } = {}) {
+  const destination = new URLSearchParams();
+  const ref = url.searchParams.get("ref"), order = url.searchParams.get("order");
+  if (ref && /^[A-Za-z0-9][A-Za-z0-9_-]{1,31}$/u.test(ref)) destination.set("ref", ref.toUpperCase());
+  if (order && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(order)) destination.set("order", order);
+  if (billing || destination.size || url.searchParams.get("next") === "billing") destination.set("next", "billing");
+  else if (url.searchParams.get("next") === "feedback" || url.searchParams.get("sign-in") === "feedback") destination.set("next", "feedback");
+  const path = signup ? "/signup" : "/login";
+  return new Response(null, {status: 303, headers: {Location: path + (destination.size ? `?${destination}` : "")}});
+}
+
+// Bound to one document and the verified email subject. It grants no access and
+// lets a tab holding private drafts distinguish reauthentication from a switch.
+async function readerPageId(session, nonce = crypto.randomUUID()) {
+  const data = new TextEncoder().encode(`reader-page:v1:${nonce}:${session.subject}`);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  return `${nonce}.${btoa(String.fromCharCode(...hash))}`;
+}
+
+async function serveAsset(request, env, path, { origin = APP_ORIGIN, alphaPage = false, alphaAdmin = false, publicAuth = false, readerPage = null } = {}) {
   const head = request.method === "HEAD";
   const betaPreview = env.BETA_PREVIEW_PREFIX === "/beta";
   const finish = response => secure(response, { head, origin, alphaPage, alphaAdmin, betaPreview });
@@ -237,7 +258,7 @@ async function serveAsset(request, env, path, { origin = APP_ORIGIN, alphaPage =
     const publicDocument = publicAuth && PUBLIC_DOCUMENTS.has(path);
     const liveReaderDocument = path === "/index.html";
     const betaReaderDocument = betaPreview && path.endsWith(".html");
-    if (!head && (publicDocument || liveReaderDocument || betaReaderDocument)) {
+    if (!head && (publicDocument || liveReaderDocument || betaReaderDocument || readerPage)) {
       let document = await asset.text();
       const headers = new Headers(asset.headers);
       headers.delete("Content-Length");
@@ -250,6 +271,10 @@ async function serveAsset(request, env, path, { origin = APP_ORIGIN, alphaPage =
       if (publicDocument) {
         meta.push('<meta name="satinlore-public-auth" content="true">');
         if (launchUsageEnabled(env)) meta.push('<meta name="satinlore-launch-usage" content="true">');
+      }
+      if (readerPage) {
+        if (liveReaderDocument) document = document.replace(/<html\b/u, '<html data-reader-locked="checking"');
+        meta.push(`<meta name="satinlore-reader-page" content="${readerPage}">`);
       }
       if (liveReaderDocument) meta.push('<meta name="satinlore-reader-mode" content="live">');
       if (betaReaderDocument) {
@@ -403,24 +428,29 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
         url.searchParams.get("mode") === "register";
       if (legacySignup) {
         if (!publicAuth || !read) return finish(json({error: "Not found."}, 404));
-        const destination = new URLSearchParams();
-        const ref = url.searchParams.get("ref"), order = url.searchParams.get("order");
-        if (ref && /^[A-Za-z0-9][A-Za-z0-9_-]{1,31}$/u.test(ref)) destination.set("ref", ref.toUpperCase());
-        if (order && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(order)) destination.set("order", order);
-        if (destination.has("ref") || destination.has("order") || url.searchParams.get("next") === "billing") destination.set("next", "billing");
-        return finish(new Response(null, {status: 303, headers: {Location: `/signup${destination.size ? `?${destination}` : ""}`}}));
+        return finish(readerSignIn(url, { signup: true }));
       }
       if (publicAuth && BETA_ADMIN_PATHS.has(url.pathname)) return finish(json({ error: "Not found." }, 404));
-      if (path === "/billing.html") {
-        if (!publicAuth || !launchUsageEnabled(env) || !read) return finish(json({error: "Not found."}, 404));
-        return serveAsset(request, env, path, {origin: config.origin});
-      }
+      const billingPage = path === "/billing.html";
+      if (billingPage && (!publicAuth || !launchUsageEnabled(env) || !read)) return finish(json({error: "Not found."}, 404));
       if (publicAuth && read && PUBLIC_ASSET_PATHS.has(path)) {
         return serveAsset(request, env, path, { origin: config.origin, publicAuth: true });
       }
       const reverify = publicAuth ? () => verifyPublicReader(request, config) : () => verifyFounder(request, config, keyResolver);
       const session = await reverify();
+      if (publicAuth && read && (path === "/index.html" || billingPage)) {
+        if (!session) return finish(readerSignIn(url, {billing: billingPage}));
+        return serveAsset(request, env, path, {origin: config.origin, publicAuth: !billingPage,
+          readerPage: head ? null : await readerPageId(session)});
+      }
       if (publicAuth && read && url.pathname === "/api/access") {
+        const pageId = request.headers.get("X-SatinLore-Reader-Page");
+        if (session && pageId) {
+          const nonce = pageId.split(".")[0];
+          if (!/^[a-f0-9-]{36}$/.test(nonce) || pageId !== await readerPageId(session, nonce)) {
+            return finish(json({error: "A different account is signed in."}, 409));
+          }
+        }
         return finish(json({ authenticated: Boolean(session), expiresAt: session?.expiresAt ?? null }));
       }
       if (publicAuth && !session) return finish(json({ error: "Sign in to SatinLore to continue." }, 401));
