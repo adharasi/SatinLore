@@ -21,6 +21,20 @@ test("auth requests are same-origin and carry only the form fields", async () =>
   }), {message: "Wait before trying again.", retryAfter: 60});
 });
 
+for (const basePath of ["", "/beta"]) test(`account menu reads the verified balance under ${basePath || "the public root"}`, async t => {
+  const app = workspace({publicAuth: true, launchBilling: true, basePath, browserFetch: async path =>
+    path === `${basePath}/api/account/usage`
+      ? Response.json({credits: {remaining: 850_000_000}, subscription: {remaining: 150_000_000}})
+      : Response.json({}, {status: 404})});
+  t.after(() => app.destroy());
+  app.access(async () => Response.json({authenticated: true, expiresAt: app.now() + 600_000}));
+  await app.settle();
+  await app.read("hostedAccess.check({fresh: true})");
+  await app.click("public-account");
+  await app.settle();
+  assert.equal(app.nodes.get("public-credit-balance").textContent, "100 credits remaining");
+});
+
 for (const basePath of ["", "/beta"]) test(`the reader sign-in and signup link retain their ${basePath ? "beta" : "production"} billing referral`, async t => {
   let signedIn = false;
   const destinations = [], accountRequests = [];

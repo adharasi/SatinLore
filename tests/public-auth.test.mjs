@@ -86,11 +86,15 @@ test("password registration, verification, login and recovery run on SQLite with
   const compiled = await build({ stdin: { resolveDir: root, sourcefile: "public-auth-fixture.mjs", contents: `
     import worker, { PublicReaderAuth as Auth } from "./deploy/cloudflare/worker.mjs";
     import { ensureEmailAccount } from "./deploy/cloudflare/accounts.mjs";
-    export { ReaderAccount, PrivateFeedback, SceneAnalysisBudget } from "./deploy/cloudflare/worker.mjs";
+    export { ReaderAccount, PrivateFeedback, SceneAnalysisBudget, LaunchUsage, SatinLoreCommerce } from "./deploy/cloudflare/worker.mjs";
     export class PublicReaderAuth extends Auth {
       async fetch(request) {
+        if (new URL(request.url).pathname === '/test/grants') {
+          return Response.json(this.sql.exec("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE revoked_at IS NULL) AS active FROM verified_welcome_grants").one());
+        }
         if (new URL(request.url).pathname === '/test/clock') {
-          const { challenge } = await request.json();
+          const { challenge, ageLoginWindow } = await request.json();
+          if (ageLoginWindow) this.sql.exec("DELETE FROM quota WHERE key LIKE 'login-%'");
           if (challenge) this.sql.exec('UPDATE password_challenges SET expires = ? WHERE id = ?', Date.now() - 1, challenge);
           this.sql.exec("DELETE FROM quota WHERE key LIKE 'resend:%'");
           return Response.json({ ok: true });
@@ -115,10 +119,12 @@ test("password registration, verification, login and recovery run on SQLite with
   const mf = new Miniflare({
     modules: [{ type: "ESModule", path: "public-auth-fixture.mjs", contents: compiled.outputFiles[0].text }],
     compatibilityDate: "2026-05-22", compatibilityFlags: ["nodejs_compat"], cf: false, port: 0, inspectorPort: 0,
-    bindings: settings,
+    bindings: {...settings, LAUNCH_AI_COST_METERING_ENABLED: "true"},
     durableObjects: {
       PUBLIC_READER_AUTH: { className: "PublicReaderAuth", useSQLite: true },
       READER_ACCOUNTS: { className: "ReaderAccount", useSQLite: true },
+      LAUNCH_USAGE: {className: "LaunchUsage", useSQLite: true},
+      COMMERCE: {className: "SatinLoreCommerce", useSQLite: true},
       PRIVATE_FEEDBACK: { className: "PrivateFeedback", useSQLite: true },
       SCENE_ANALYSIS_BUDGET: { className: "SceneAnalysisBudget", useSQLite: true },
     },
@@ -165,10 +171,14 @@ test("password registration, verification, login and recovery run on SQLite with
   const verify = (challenge, code) => auth("verify", { challenge, code });
   const login = (email, value = password, remember = false) => auth("login", { email, password: value, remember });
   const reset = (challenge, code, value = changedPassword) => auth("reset", { challenge, code, password: value });
-  const resetCooldown = async challenge => {
+  const resetCooldown = async (challenge, ageLoginWindow = false) => {
     const namespace = await mf.getDurableObjectNamespace("PUBLIC_READER_AUTH");
     const stub = namespace.get(namespace.idFromName("public-reader-auth:v1"));
-    assert.equal((await stub.fetch("https://reader-auth.internal/test/clock", { method: "POST", body: JSON.stringify({ challenge }) })).ok, true);
+    assert.equal((await stub.fetch("https://reader-auth.internal/test/clock", { method: "POST", body: JSON.stringify({ challenge, ageLoginWindow }) })).ok, true);
+  };
+  const grantCounts = async () => {
+    const namespace = await mf.getDurableObjectNamespace("PUBLIC_READER_AUTH");
+    return (await namespace.get(namespace.idFromName("public-reader-auth:v1")).fetch("https://reader-auth.internal/test/grants")).json();
   };
   const awaitMail = async (email, subject) => {
     for (let attempt = 0; attempt < 50; attempt++) {
@@ -202,6 +212,11 @@ test("password registration, verification, login and recovery run on SQLite with
   assert.equal((await send("founder@example.test", password, false)).status, 400);
   assert.equal(outbound.length, 0);
 
+  const usage = async cookie => {
+    const response = await request("/api/account/usage", {cookie});
+    assert.equal(response.status, 200);
+    return response.json();
+  };
   const legacySubject = "email-v1:" + sign(Buffer.from(settings.PUBLIC_READER_OTP_KEY, "hex"),
     "satinlore:email-identity:v1:founder@example.test").toString("hex");
   assert.deepEqual(await (await request("/test/legacy", { body: { subject: legacySubject } })).json(), { ok: true });
@@ -247,6 +262,7 @@ test("password registration, verification, login and recovery run on SQLite with
   assert.equal(account.registered, true);
   assert.equal(account.revision, 1, "Password enrollment preserves the previously created reader account.");
   assert.equal(account.presets.length, 0);
+  assert.equal((await usage(cookie)).credits.trial, 0, "A previously stored passwordless reader earns no new signup grant.");
   const saved = await request("/api/presets", { cookie, body: {
     expectedRevision: account.revision, preset: {
       id: crypto.randomUUID(), name: "Synthetic setting", toy: "flexer", scope: "account", storyId: null, mode: "story",
@@ -264,10 +280,9 @@ test("password registration, verification, login and recovery run on SQLite with
     action: "saveStory", expectedOwner: library.owner, expectedRevision: library.revision, story,
   } });
   assert.equal(savedStory.status, 200, savedStory.status === 200 ? "" : await savedStory.text());
-  assert.deepEqual(await (await request("/api/scene-analysis", { cookie })).json(), { available: true });
+  assert.deepEqual(await (await request("/api/scene-analysis", { cookie })).json(), { available: false });
   const analysis = await request("/api/scene-analysis", { cookie, body: { cues } });
-  assert.equal(analysis.status, 200);
-  assert.deepEqual(await analysis.json(), { labels });
+  assert.equal(analysis.status, 429, "Signing in cannot fund an existing account.");
   assert.deepEqual(await (await request("/api/access", { cookie })).json(), session);
   assert.deepEqual(await (await request("/api/access", { cookie: cookie + "; " + cookie })).json(), guest);
   assert.equal((await request("/device-bridge", { cookie })).status, 200);
@@ -325,10 +340,18 @@ test("password registration, verification, login and recovery run on SQLite with
   const replacement = await reissued.json();
   assert.notEqual(third.challenge, replacement.challenge);
   assert.equal((await verify(third.challenge, thirdFirstCode)).status, 401);
-  assert.equal((await verify(replacement.challenge, outbound.at(-1).code)).status, 200);
+  assert.deepEqual(await grantCounts(), {total: 0, active: 0}, "Abandoned challenges and pre-existing profiles have no award.");
+  const newCode = outbound.at(-1).code;
+  const firstConfirmations = await Promise.all([verify(replacement.challenge, newCode), verify(replacement.challenge, newCode)]);
+  assert.deepEqual(firstConfirmations.map(result => result.status).sort(), [200, 401]);
+  assert.deepEqual(await grantCounts(), {total: 1, active: 1});
   const thirdSession = await login("third@example.test");
   assert.equal(thirdSession.status, 200);
   const thirdCookie = thirdSession.headers.get("Set-Cookie").split(";")[0];
+  const fresh = await usage(thirdCookie);
+  assert.equal(fresh.credits.trial, 1_000_000_000);
+  assert.equal(fresh.credits.remaining, 1_000_000_000);
+  assert.equal(fresh.available, false, "Credits stay visible while the aggregate cost cap is unset.");
   const secondBrowser = await login("third@example.test", password, true);
   assert.equal(secondBrowser.status, 200);
   const secondBrowserCookie = secondBrowser.headers.get("Set-Cookie").split(";")[0];
@@ -396,4 +419,22 @@ test("password registration, verification, login and recovery run on SQLite with
   assert.equal(failed.status, 503);
   assert.deepEqual(await failed.json(), { error: "Email sign-in is temporarily unavailable. Try again shortly." });
   assert.equal(outbound.length, 9);
+
+  await resetCooldown(null, true);
+  const returning = await login("third@example.test", changedPassword);
+  assert.equal(returning.status, 200);
+  const returningCookie = returning.headers.get("Set-Cookie").split(";")[0];
+  assert.equal((await usage(returningCookie)).credits.remaining, 1_000_000_000);
+  const revision = (await (await request("/api/account", {cookie: returningCookie})).json()).revision;
+  assert.equal((await request("/api/account/delete", {cookie: returningCookie, body: {confirm: true, expectedRevision: revision}})).status, 200);
+  await resetCooldown();
+  const again = await (await send("third@example.test")).json();
+  const againCode = outbound.at(-1).code;
+  const confirmations = await Promise.all([verify(again.challenge, againCode), verify(again.challenge, againCode)]);
+  assert.deepEqual(confirmations.map(result => result.status).sort(), [200, 401]);
+  const newLogin = await login("third@example.test");
+  assert.equal(newLogin.status, 200);
+  const newCookie = newLogin.headers.get("Set-Cookie").split(";")[0];
+  assert.deepEqual(await grantCounts(), {total: 1, active: 0});
+  assert.equal((await usage(newCookie)).credits.remaining, 0, "A second registration cannot reclaim unused welcome credits.");
 });
