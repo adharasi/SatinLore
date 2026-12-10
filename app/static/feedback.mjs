@@ -120,18 +120,25 @@ export function initializeFeedbackPage() {
   }
   const readerPage = document.querySelector('meta[name="satinlore-reader-page"]')?.content;
   const publicPage = Boolean(document.querySelector('meta[name="satinlore-public-auth"]'));
-  let changed = false;
+  let notice = "retry";
   const guard = new HostedAccessGuard({
     request: async options => {
+      notice = "retry";
       if (readerPage) options.headers["X-SatinLore-Reader-Page"] = readerPage;
       const response = await appFetch("/api/access", options);
-      if (!publicPage || options.signal.aborted) return response;
-      const signedIn = response.ok && (await response.clone().json()).authenticated === true;
+      if (!publicPage || options.signal.aborted || response.redirected) return response;
+      const session = response.ok ? await response.clone().json() : null;
       if (options.signal.aborted) return response;
       // Guest documents have no marker. A newly signed-in reader needs a fresh page.
-      changed = response.status === 409 || (signedIn && !readerPage);
-      if (changed || response.status === 401 || (response.ok && !signedIn)) clearDraft();
-      if (changed) throw Error(SIGN_IN);
+      if (response.status === 409 || (session?.authenticated === true && !readerPage)) {
+        notice = "changed";
+        clearDraft();
+        throw Error(SIGN_IN);
+      }
+      if (response.status === 401 || (session?.authenticated === false && session.expiresAt === null)) {
+        notice = "guest";
+        clearDraft();
+      }
       return response;
     },
     onChange: state => {
@@ -146,19 +153,28 @@ export function initializeFeedbackPage() {
       allowed = false;
       clearHistory();
       status("feedback-history-status", "Check your sign-in to view saved feedback.");
-      $("feedback-access").hidden = false;
+      const access = $("feedback-access");
+      access.hidden = false;
+      update();
+      // Replacing the link on each background check would drop keyboard focus.
+      if (access.dataset.notice === notice) return;
+      access.dataset.notice = notice;
+      if (notice === "guest") {
+        const login = document.createElement("a");
+        login.href = appPath("/login?next=feedback"); login.textContent = "Sign in";
+        access.replaceChildren(document.createTextNode("Sign in to send feedback or view your past messages. "), login);
+        return;
+      }
       const retry = document.createElement("button"); retry.type = "button";
-      if (changed) {
+      if (notice === "changed") {
         retry.textContent = "Reload support";
         retry.addEventListener("click", () => window.location.reload());
-        $("feedback-access").replaceChildren(document.createTextNode("Your sign-in changed. Reload to view your feedback. "), retry);
-        update(); return;
+        access.replaceChildren(document.createTextNode("Your sign-in changed. Reload to view your feedback. "), retry);
+      } else {
+        retry.textContent = "Try again";
+        retry.addEventListener("click", () => void reload());
+        access.replaceChildren(document.createTextNode("We couldn’t check your sign-in. "), retry);
       }
-      $("feedback-access").replaceChildren(document.createTextNode("Sign in to send feedback or manage your notes. "));
-      retry.textContent = "Check sign-in again";
-      retry.addEventListener("click", () => void reload());
-      const login = document.createElement("a"); login.href = appPath("/login?next=feedback"); login.textContent = "Sign in";
-      $("feedback-access").append(login, retry); update();
     },
   });
   function showNotes(notes) {

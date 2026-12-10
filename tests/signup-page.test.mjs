@@ -22,14 +22,16 @@ function fixture({base = "/beta", billing = true, search = "", pathname = "/sign
       dispatch: type => listeners.get(type)({preventDefault() {}})});
   }
   const node = id => nodes.get(`public-${id}`);
-  const document = {getElementById: id => nodes.get(id), querySelector: selector => {
+  const lifecycle = new Map();
+  const addEventListener = (name, handler) => lifecycle.set(name, handler);
+  const document = {addEventListener, hidden: false, getElementById: id => nodes.get(id), querySelector: selector => {
     if (base && selector.includes("satinlore-base-path")) return {content: base};
     if (billing && selector.includes("satinlore-launch-usage")) return {content: "enabled"};
     return null;
   }};
   node("terms").value = page.match(/id="public-terms"[^>]+?value="([^"]+)"/u)[1];
   assert.equal(node("terms").value, REGISTRATION_TERMS_VERSION);
-  const window = {history: {replaceState: (_state, _title, path) => history.push(path)}, location: {pathname, search, replace: path => destinations.push(path)}, crypto: {randomUUID: () => "session-event"},
+  const window = {addEventListener, history: {replaceState: (_state, _title, path) => history.push(path)}, location: {pathname, search, replace: path => destinations.push(path)}, crypto: {randomUUID: () => "session-event"},
     localStorage: {setItem: (...args) => writes.push(args)}};
   mountSignupPage({document, window, fetchSession: async () => Response.json({authenticated: session, expiresAt: Date.now() + 60_000}),
     now: () => clock,
@@ -53,8 +55,41 @@ function fixture({base = "/beta", billing = true, search = "", pathname = "/sign
       session = true;
       return {authenticated: true, expiresAt: Date.now() + 60_000};
     }});
-  return {node, calls, destinations, writes, nodes, timers, history, active: () => active};
+  return {node, calls, destinations, writes, nodes, timers, history, active: () => active,
+    hide: () => { document.hidden = true; lifecycle.get("visibilitychange")(); document.hidden = false; },
+    pagehide: () => lifecycle.get("pagehide")()};
 }
+
+test("switching apps or leaving the page hides revealed passwords without dropping typed values", async () => {
+  for (const [pathname, id, toggle] of [
+    ["/signup", "register-password", "signup-show-password"],
+    ["/signup", "confirm-password", "confirm-show-password"],
+    ["/login", "password", "login-show-password"],
+  ]) {
+    const {node, nodes, hide, pagehide} = fixture({pathname});
+    const field = node(id), button = nodes.get(toggle);
+    field.value = passphrase;
+    for (const leave of [hide, pagehide]) {
+      await button.dispatch("click");
+      assert.equal(field.type, "text");
+      leave();
+      assert.equal(field.type, "password");
+      assert.equal(button.ariaPressed, "false");
+      assert.equal(field.value, passphrase);
+    }
+  }
+  const {node, hide} = fixture({pathname: "/login"});
+  await node("show-forgot").dispatch("click");
+  node("forgot-email").value = address;
+  await node("forgot-form").dispatch("submit");
+  node("reset-password").value = node("reset-confirm-password").value = passphrase;
+  await node("reset-show-password").dispatch("click");
+  hide();
+  for (const id of ["reset-password", "reset-confirm-password"]) {
+    assert.equal(node(id).type, "password");
+    assert.equal(node(id).value, passphrase);
+  }
+});
 
 test("password guidance matches the server limits after Unicode normalization", () => {
   assert.equal(validPassword("x".repeat(14)), false);

@@ -34,11 +34,11 @@
         <label for="public-register-email">Email address</label>
         <input id="public-register-email" name="email" placeholder="you@example.com" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
         <label for="public-register-password">Password</label>
-        <div class="signup-password"><input id="public-register-password" name="password" type="password" autocomplete="new-password" aria-describedby="public-password-help" required>
+        <div class="signup-password"><input id="public-register-password" name="password" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="public-password-help" required>
           <button id="signup-show-password" class="signup-show" aria-controls="public-register-password" aria-pressed="false" aria-label="Show password" type="button" hidden>Show</button></div>
         <p id="public-password-help" class="note" role="status">Use at least 15 characters.</p>
         <label for="public-confirm-password">Confirm password</label>
-        <div class="signup-password"><input id="public-confirm-password" name="confirm-password" type="password" autocomplete="new-password" aria-describedby="public-match-error" required>
+        <div class="signup-password"><input id="public-confirm-password" name="confirm-password" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="public-match-error" required>
           <button id="confirm-show-password" class="signup-show" aria-controls="public-confirm-password" aria-pressed="false" aria-label="Show confirmation" type="button" hidden>Show</button></div>
         <p id="public-match-error" class="signup-status" role="status" data-error hidden></p>
         <label class="signup-check"><input id="public-adult" type="checkbox" required> I’m 18 or older.</label>
@@ -59,7 +59,7 @@
         <input id="public-email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
         <div class="login-label"><label for="public-password">Password</label>
           <button id="public-show-forgot" class="quiet-button" type="button">Forgot password?</button></div>
-        <div class="signup-password"><input id="public-password" name="password" type="password" autocomplete="current-password" aria-describedby="public-account-status" required>
+        <div class="signup-password"><input id="public-password" name="password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="public-account-status" required>
           <button id="login-show-password" class="signup-show" aria-controls="public-password" aria-pressed="false" aria-label="Show password" type="button" hidden>Show</button></div>
         <label class="signup-check"><input id="public-remember" type="checkbox"> Keep me signed in for 30 days</label>
         <button id="public-login" type="submit" class="primary signup-primary">Sign in</button>
@@ -74,10 +74,10 @@
         <label for="public-reset-code">6-digit code</label>
         <input id="public-reset-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="32" aria-describedby="public-account-status" title="Enter the six digits from your email." required>
         <label for="public-reset-password">New password</label>
-        <input id="public-reset-password" name="password" type="password" autocomplete="new-password" aria-describedby="reset-password-help" required>
+        <input id="public-reset-password" name="password" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="reset-password-help" required>
         <p id="reset-password-help" class="note" role="status">Use at least 15 characters.</p>
         <label for="public-reset-confirm-password">Confirm new password</label>
-        <input id="public-reset-confirm-password" name="confirm-password" type="password" autocomplete="new-password" aria-describedby="public-reset-match-error" required>
+        <input id="public-reset-confirm-password" name="confirm-password" type="password" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="public-reset-match-error" required>
         <p id="public-reset-match-error" class="signup-status" role="status" data-error hidden></p>
         <button id="public-reset-show-password" class="quiet-button" type="button" aria-controls="public-reset-password public-reset-confirm-password" aria-pressed="false" hidden>Show new passwords</button>
         <button id="public-reset" type="submit" class="primary signup-primary">Save new password</button>
