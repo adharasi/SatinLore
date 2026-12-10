@@ -32,44 +32,71 @@
 .signup-cover figcaption span { font:600 .75rem/1.4 var(--sans); letter-spacing:.14em; text-transform:uppercase; color:#f2dccc; }
 .signup-cover blockquote { font:italic 500 clamp(1.8rem,3.55vw,3.55rem)/1.05 var(--serif); letter-spacing:-.025em; margin:.75rem 0 1rem; text-wrap:balance; }
 .signup-cover cite { font:500 1rem/1.4 var(--sans); color:#edd2c3; }
-.signup-card { align-self:center; justify-self:center; width:min(100%,calc(27rem + 2 * clamp(1.3rem,6vw,8rem))); padding:clamp(2.5rem,5.3vw,6rem) clamp(1.3rem,6vw,8rem); }
-.signup-card h1 { font:500 clamp(3.1rem,4.75vw,5.2rem)/.98 var(--serif); letter-spacing:-.055em; margin:0; text-wrap:balance; }
+.signup-card { align-self:center; justify-self:center; width:min(100%,calc(27rem + 2 * clamp(1.3rem,6vw,8rem))); padding:clamp(1.5rem,4svh,4rem) clamp(1.3rem,6vw,8rem); }
+.signup-card h1 { font:500 clamp(2.65rem,3.9vw,3.55rem)/.98 var(--serif); letter-spacing:-.055em; margin:0; text-wrap:balance; }
 .signup-card h1 em { color:var(--action); }
 .signup-intro { overflow-wrap:anywhere; color:var(--secondary); margin:.85rem 0 1.8rem; line-height:1.5; }
 .signup-card form > label:not(.signup-check) { display:block; margin:0 0 .37rem; font-weight:600; }
-.signup-card input:not([type="checkbox"]) { display:block; width:100%; min-height:49px; padding:.73rem .85rem; border:1px solid var(--separator); border-radius:6px; background:var(--surface); color:var(--text); font:400 1rem/1.4 var(--sans); }
+.signup-card input:not([type="checkbox"]) { display:block; width:100%; min-height:49px; padding:.73rem .85rem; border:1px solid color-mix(in srgb,var(--secondary) 65%,var(--surface)); border-radius:6px; background:var(--surface); color:var(--text); font:400 1rem/1.4 var(--sans); }
 .signup-card form > input + label:not(.signup-check) { margin-top:1.05rem; }
+.login-label { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; margin-top:.5rem; }
+.login-label .quiet-button { font-size:.875rem; }
+#public-forgot-back { display:block; margin:.25rem auto 0; }
 .signup-card .signup-password { position:relative; }
 .signup-card .signup-password input { padding-right:4rem; }
 .signup-card .signup-show { position:absolute; right:2px; top:2px; bottom:2px; padding:0 .65rem; border:0; background:transparent; color:var(--action); font-size:.85rem; }
-#public-password-help { color:var(--secondary); margin:.35rem 0 .8rem; }
+#public-password-help,#reset-password-help { margin:.35rem 0 .8rem; }
+.signup-card .note[data-error] { color:var(--stop); font-weight:650; }
+.signup-card input[aria-invalid="true"]:not([type="checkbox"]) { border-color:var(--stop); box-shadow:0 0 0 1px var(--stop); }
+.signup-card input { scroll-margin-block:5rem; }
+.signup-card input:not([type="checkbox"]):focus { outline:2px solid var(--focus); outline-offset:2px; }
+.signup-check + .signup-check { margin-top:0; }
+.signup-check:has(+ .signup-check) { margin-bottom:0; }
 .signup-check { display:flex; gap:.65rem; align-items:center; min-height:44px; margin:.45rem 0; cursor:pointer; font-size:.9375rem; font-weight:550; }
 .signup-check input { flex:none; margin:0; }
 .signup-check label { display:inline; font:inherit; cursor:pointer; }
 .signup-check a { text-underline-offset:.15em; }
-.signup-card .signup-primary { width:100%; min-height:47px; margin-top:1rem; color:var(--on-action); background:var(--action); border:1px solid var(--action); border-radius:6px; font-weight:650; }
+.signup-card .signup-primary { width:100%; min-height:47px; margin-top:.65rem; color:var(--on-action); background:var(--action); border:1px solid var(--action); border-radius:6px; font-weight:650; }
 .signup-card .signup-primary:disabled,.signup-card button:disabled { opacity:.6; }
 .signup-actions { display:flex; justify-content:space-between; flex-wrap:wrap; gap:.3rem 1rem; }
 .signup-card .quiet-button { min-height:44px; color:var(--action); padding-inline:0; background:transparent; }
 #public-code,#public-reset-code { font-variant-numeric:tabular-nums; letter-spacing:.28em; }
 .signup-status:not(:empty) { margin:1rem 0 0; padding:.7rem .85rem; background:var(--selection); border-left:2px solid var(--action); }
+#public-account-status:not(:empty) { margin:1rem 0; }
+.signup-card:has(#public-account-status:not(:empty)) .signup-intro { margin-bottom:1rem; }
 .signup-status[data-error] { color:var(--stop); }
 .signup-status:empty { margin:0; }
 .signup-footer { justify-content:center; gap:1.5rem; border-top:1px solid var(--separator); font-size:.875rem; padding-block:.65rem; }
 .signup-footer a { display:inline-flex; align-items:center; min-height:44px; color:var(--secondary); }
 @media (max-width:680px) {
-  .signup-header { min-height:62px; }
+  .signup-header { min-height:62px; flex-wrap:wrap; gap:.25rem .65rem; padding-block:.4rem; }
   .signup-header nav span { display:none; }
   .signup-main { display:flex; flex-direction:column; }
-  .signup-cover { min-height:0; height:clamp(5.5rem,15svh,8rem); }
+  .signup-cover { min-height:0; height:clamp(4.25rem,11svh,7rem); }
   .signup-cover::after { inset:.5rem 1.15rem; }
   .signup-cover img { object-position:50% 53%; }
-  .signup-cover figcaption { inset:auto 1.9rem .95rem; }
-  .signup-cover figcaption>*:not(cite) { display:none; }
-  .signup-cover cite { font:italic 500 1.65rem/1 var(--serif); color:#fff0de; }
-  .signup-card { width:min(100%,32rem); padding:2rem 1.3rem 2.3rem; }
-  .signup-card h1 { font-size:clamp(2.95rem,10vw,3.8rem); }
+  .signup-cover figcaption { display:none; }
+  .signup-card { width:min(100%,32rem); padding:1.5rem 1.3rem; }
+  .signup-card h1 { font-size:clamp(2.3rem,11.8vw,3.1rem); }
   .signup-intro { margin:.55rem 0 1.35rem; }
 }
 
+@media (max-width:680px) and (max-height:740px), (max-height:500px) {
+  .signup-cover { display:none; }
+  .signup-main { display:flex; flex-direction:column; }
+  .signup-card { padding-block:1.1rem; }
+  .signup-intro { margin:.4rem 0 1rem; }
+}
+@media (max-height:640px) {
+  .signup-header { min-height:56px; }
+  .signup-card { padding-block:.85rem; }
+  .signup-card h1 { font-size:2.25rem; }
+  .signup-card input:not([type="checkbox"]) { min-height:48px; padding-block:.5rem; }
+  .signup-card form > input + label:not(.signup-check) { margin-top:.65rem; }
+  .signup-card .signup-primary { margin-top:.25rem; }
+  .signup-card form > label:not(.signup-check) { margin-bottom:.15rem; }
+  .signup-intro { margin:.25rem 0 .65rem; }
+  .signup-card .signup-check { margin-block:0; }
+  #public-password-help { margin:.15rem 0 .45rem; }
+}
 .signup-page [hidden] { display:none !important; }

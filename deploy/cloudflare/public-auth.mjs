@@ -27,8 +27,12 @@ const randomToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
 const json = (body, status = 200, headers) => Response.json(body, { status, headers });
 const unavailable = () => json({ error: "Email sign-in is temporarily unavailable. Try again shortly." }, 503);
 const invalidCode = () => json({ error: "This code is incorrect, expired, or already used. Request a new code if needed." }, 401);
-const termsChanged = () => json({ error: "Start signup again to review the current Terms of Service." }, 409);
-const invalidPassword = () => json({ error: "Use a password of 15 to 128 characters (up to 512 bytes)." }, 400);
+const termsChanged = () => json({ error: "Start signup again to review the current Terms and Conditions." }, 409);
+function invalidPassword(value) {
+  if (typeof value !== "string" || !value.isWellFormed()) return json({ error: "Enter a valid password." }, 400);
+  const tooLong = value.length > 256 || [...value.normalize("NFC")].length > 128;
+  return json({ error: tooLong ? "Use no more than 128 characters." : "Use at least 15 characters." }, 400);
+}
 const unauthenticated = () => json({ error: "The email or password did not match. Check your details or reset your password." }, 401);
 const sessionRequired = () => json({ error: "Sign in to SatinLore again to continue." }, 401);
 
@@ -160,14 +164,14 @@ async function requestIdentity(config, request, email) {
 
 async function startEmailChallenge(action, body, request, config, emailFetcher, ctx) {
   if (action === "register" && body?.acceptedTermsVersion !== REGISTRATION_TERMS_VERSION) {
-    return json({ error: "Open the current signup page and agree to the Terms of Service." }, 400);
+    return json({ error: "Open the current signup page and agree to the Terms and Conditions." }, 400);
   }
   const email = exact(body, ...(action === "register" ? ["email", "password", "adult", "acceptedTermsVersion"] : action === "resend" ? ["challenge", "email"] : ["email"]))
     ? emailAddress(body.email) : null;
   if (!email) return json({ error: "Enter a valid email address." }, 400);
   if (action === "register" && body.adult !== true) return json({ error: "Confirm that you are 18 or older." }, 400);
   const password = action === "register" ? normalizePassword(body.password) : null;
-  if (action === "register" && !password) return invalidPassword();
+  if (action === "register" && !password) return invalidPassword(body.password);
   if (action === "resend" && (typeof body.challenge !== "string" || !HEX.test(body.challenge))) return invalidCode();
   const challenge = randomToken();
   const code = oneTimeCode();
@@ -211,7 +215,7 @@ async function finishEmailChallenge(purpose, body, env, config) {
     return json({ error: "Enter the six-digit code from your email." }, 400);
   }
   const password = reset ? normalizePassword(body.password) : null;
-  if (reset && !password) return invalidPassword();
+  if (reset && !password) return invalidPassword(body.password);
   const { challenge } = body;
   const codeHash = await authenticateValue(config.key, "email-code", `${challenge}:${body.code}`);
   const checked = await authStore(config, "password/check", { challenge, codeHash, purpose });
@@ -234,7 +238,10 @@ async function finishEmailChallenge(purpose, body, env, config) {
   if (committed.status === 401) return invalidCode();
   if (committed.status === 409) return termsChanged();
   if (!committed.ok) return unavailable();
-  return reset ? json({ reset: true }, 200, { "Set-Cookie": readerCookie(config) }) : json({ verified: true });
+  if (reset) return json({ reset: true }, 200, { "Set-Cookie": readerCookie(config) });
+  // Only the person who proved control of this inbox can see that a password already exists.
+  const {existingAccount} = await committed.json();
+  return json(existingAccount === true ? { verified: true, existingAccount: true } : { verified: true });
 }
 
 async function loginWithPassword(body, request, config) {
@@ -266,7 +273,7 @@ async function changePassword(body, request, config) {
   if (!exact(body, "currentPassword", "password")) return json({ error: "Enter your current and new password." }, 400);
   const current = normalizePassword(body.currentPassword);
   const password = normalizePassword(body.password);
-  if (!password) return invalidPassword();
+  if (!password) return invalidPassword(body.password);
   if (!current) return json({ error: "The current password did not match." }, 401);
   if (current === password) return json({ error: "Choose a password different from your current password." }, 400);
   const [tokenHash, client, currentProof, proof] = await Promise.all([
@@ -486,11 +493,10 @@ export class PublicReaderAuth {
         // A new email verification can enroll a pre-existing passwordless account but can never replace a password.
         this.sql.exec("INSERT INTO password_credentials VALUES (?, ?, ?) ON CONFLICT(subject) DO NOTHING", claim.subject, salt, passwordHash);
         const insertedCredential = this.sql.exec("SELECT changes() AS count").one().count === 1;
-        if (insertedCredential) {
-          this.sql.exec("INSERT INTO registration_terms (subject, version, accepted_at) VALUES (?, ?, ?)", claim.subject, claim.version, claim.issued);
-          if (body.welcomeEligible === true) {
-            this.sql.exec("INSERT OR IGNORE INTO verified_welcome_grants(subject,awarded_at) VALUES(?,?)", claim.subject, now);
-          }
+        if (!insertedCredential) return json({existingAccount: true});
+        this.sql.exec("INSERT INTO registration_terms (subject, version, accepted_at) VALUES (?, ?, ?)", claim.subject, claim.version, claim.issued);
+        if (body.welcomeEligible === true) {
+          this.sql.exec("INSERT OR IGNORE INTO verified_welcome_grants(subject,awarded_at) VALUES(?,?)", claim.subject, now);
         }
       }
       return json({});

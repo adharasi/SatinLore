@@ -151,7 +151,8 @@ async function checkPasswordFields() {
       await field.fill("x".repeat(257));
       await expect(field).toHaveValue("x".repeat(257));
       await page.locator("#public-register").click();
-      await expect(page.locator("#public-account-status")).toContainText("128");
+      await expect(page.locator("#public-password-help")).toContainText("128");
+      await expect(field).toHaveAttribute("aria-invalid", "true");
       await field.fill(password);
       await page.locator("#public-register").click();
       await expect(confirmation).toBeFocused();
@@ -287,6 +288,7 @@ async function registerAndSignIn(signup, {wrongFirst = false, remember = false} 
   else await signup.locator("#public-code").fill(code);
   await signup.locator("#public-verify-code").click();
   await expect(signup.locator("#public-account-status")).toContainText("Email verified");
+  assert.ok(new URL(signup.url()).pathname.endsWith("/login"));
   await expect(signup.locator("#public-email")).toHaveValue(email);
   await expect(signup.locator("#public-register-password")).toHaveValue("");
   await signup.locator("#public-password").fill(password);

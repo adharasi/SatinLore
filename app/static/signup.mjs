@@ -5,7 +5,7 @@ const unavailable = "SatinLore couldn’t check your account. Try again.";
 
 export function mountSignupPage({document, window, request = (action, body) => requestAccount(action, body, appFetch),
   fetchSession = () => appFetch("/api/access", {cache: "no-store", credentials: "same-origin", redirect: "error",
-    signal: AbortSignal.timeout(15000)}), setTimer = setTimeout, clearTimer = clearTimeout}) {
+    signal: AbortSignal.timeout(15000)}), setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now}) {
   const node = id => document.getElementById(id);
   const status = node("public-account-status"), heading = node("public-account-heading"), intro = node("public-account-intro");
   const registrationEmail = node("public-register-email"), registrationPassword = node("public-register-password");
@@ -33,18 +33,39 @@ export function mountSignupPage({document, window, request = (action, body) => r
     button.addEventListener("click", () => setVisibility(button, field, description, field.type !== "text"));
   }
   const matchError = node("public-match-error");
+  const passwordHints = new Map([[registrationPassword, node("public-password-help")], [resetPassword, node("reset-password-help")]]);
+  function passwordFeedback(field, problem = "") {
+    const hint = passwordHints.get(field);
+    field.ariaInvalid = String(Boolean(problem));
+    hint.textContent = problem || "Use at least 15 characters.";
+    hint.toggleAttribute("data-error", Boolean(problem));
+  }
+  function validNewPassword(field) {
+    const problem = passwordError(field.value);
+    if (!problem) {
+      if (field.ariaInvalid === "true") passwordFeedback(field);
+      return true;
+    }
+    report("");
+    passwordFeedback(field, problem);
+    field.focus();
+    return false;
+  }
   function clearMismatch() {
     matchError.hidden = true;
     matchError.textContent = "";
     confirmation.ariaInvalid = "false";
   }
-  for (const field of [registrationPassword, confirmation]) field.addEventListener("input", clearMismatch);
+  for (const field of [registrationPassword, confirmation, resetPassword]) field.addEventListener("input", () => {
+    if (field !== resetPassword) clearMismatch();
+    if (passwordHints.has(field) && field.ariaInvalid === "true") passwordFeedback(field);
+  });
   const forms = {
     register: [node("public-register-form"), registrationEmail, heading.textContent, intro.textContent],
     verify: [node("public-code-form"), code, "Verify your email"],
-    login: [node("public-login-form"), email, "Welcome back.", "Sign in to open your saved stories."],
-    forgot: [node("public-forgot-form"), forgotEmail, "Reset your password.", "Enter your email and we’ll send you a reset code."],
-    reset: [node("public-reset-form"), resetCode, "Choose a new password."],
+    login: [node("public-login-form"), email, "Sign in", "Welcome back to SatinLore."],
+    forgot: [node("public-forgot-form"), forgotEmail, "Reset your password", "Enter your email and we’ll send you a reset code."],
+    reset: [node("public-reset-form"), resetCode, "Choose a new password"],
   };
   const actions = ["public-register", "public-verify-code", "public-change-email", "public-login", "public-show-forgot",
     "public-forgot", "public-forgot-back", "public-reset", "public-reset-back"].map(node);
@@ -54,6 +75,8 @@ export function mountSignupPage({document, window, request = (action, body) => r
   const billing = document.querySelector('meta[name="satinlore-launch-usage"]') &&
     (continuation.size > 0 || next === "billing");
   const feedback = !billing && next === "feedback";
+  if (billing) forms.login[3] = "Sign in to view your plan and credits.";
+  if (feedback) forms.login[3] = "Sign in to send feedback.";
   const billingSuffix = continuation.size ? `?${continuation}` : "";
   if (billing) continuation.set("next", "billing");
   else if (feedback) continuation.set("next", "feedback");
@@ -70,7 +93,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
     const signInLink = node("signup-sign-in");
     const newAccount = view === "login" || view === "forgot" || view === "reset";
     node("signup-account-prompt").textContent = newAccount ? "New to SatinLore?" : "Already have an account?";
-    signInLink.textContent = newAccount ? "Create account" : "Sign in";
+    signInLink.textContent = newAccount ? "Sign up" : "Sign in";
     signInLink.href = appPath(`${newAccount ? "/signup" : "/login"}${accountSuffix}`, document);
     node("signup-existing-account").hidden = false;
     node("account-panel").hidden = false;
@@ -80,9 +103,10 @@ export function mountSignupPage({document, window, request = (action, body) => r
       node("signup-heading-lead").textContent = title.slice(0, lastWord);
       node("signup-heading-accent").textContent = title.slice(lastWord);
     }
-    if (view === "verify") intro.textContent = `Enter the six-digit code we sent to ${challengeEmail}. It expires in 10 minutes.`;
-    else if (view === "reset") intro.textContent = `If ${challengeEmail} is registered, we’ll send a six-digit code. It expires in 10 minutes.`;
+    if (view === "verify") intro.textContent = `Enter the code we sent to ${challengeEmail}. It expires in 10 minutes.`;
+    else if (view === "reset") intro.textContent = `If ${challengeEmail} is registered, we’ll send a code. It expires in 10 minutes.`;
     else intro.textContent = forms[view][3];
+    intro.hidden = view === "login" && Boolean(status.textContent);
     document.title = `${title.replace(/\.$/u, "")} | SatinLore`;
     for (const action of actions) action.disabled = busy;
     resend.disabled = resetResend.disabled = busy || !canResend;
@@ -90,6 +114,9 @@ export function mountSignupPage({document, window, request = (action, body) => r
   function show(nextView, message = "") {
     for (const [button, field, description] of passwordFields) setVisibility(button, field, description, false);
     clearMismatch();
+    for (const field of passwordHints.keys()) {
+      if (field.ariaInvalid === "true") passwordFeedback(field);
+    }
     code.ariaInvalid = resetCode.ariaInvalid = "false";
     view = nextView;
     report(message);
@@ -99,7 +126,15 @@ export function mountSignupPage({document, window, request = (action, body) => r
   function waitToResend(seconds) {
     clearTimer(timer);
     canResend = false;
-    timer = setTimer(() => { canResend = true; render(); }, Math.max(1, Math.min(seconds, 3600)) * 1000);
+    const until = now() + Math.max(1, Math.min(seconds, 3600)) * 1000;
+    const button = view === "reset" || view === "forgot" ? resetResend : resend;
+    function updateLabel() {
+      const remaining = Math.ceil((until - now()) / 1000);
+      button.textContent = remaining > 0 ? "Resend in " + remaining + "s" : "Resend code";
+      if (remaining > 0) timer = setTimer(updateLabel, 1000);
+      else { canResend = true; render(); }
+    }
+    updateLabel();
   }
   async function perform(message, operation, onError) {
     if (busy) return;
@@ -120,7 +155,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
     resetCode.value = "";
     resetPasswords.reset({keepValues: renewingReset});
     waitToResend(value.resendAfter || 60);
-    show(nextView, "Check your spam folder or request a new code after a minute.");
+    show(nextView);
   }
   function clearChallenge() {
     clearTimer(timer); challenge = ""; challengeEmail = ""; code.value = ""; resetCode.value = ""; resetPasswords.reset(); canResend = false;
@@ -141,12 +176,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
   submit("register", () => {
     const address = registrationEmail.value.trim();
     if (!address || !adult.checked) return;
-    const problem = passwordError(registrationPassword.value);
-    if (problem) {
-      report(problem, true);
-      registrationPassword.focus();
-      return;
-    }
+    if (!validNewPassword(registrationPassword)) return;
     if (confirmation.value.normalize("NFC") !== registrationPassword.value.normalize("NFC")) {
       report("");
       confirmation.ariaInvalid = "true";
@@ -182,7 +212,14 @@ export function mountSignupPage({document, window, request = (action, body) => r
       const result = await request("verify", {challenge, code: code.value});
       if (result?.verified !== true) throw Error();
       email.value = challengeEmail; registrationEmail.value = "";
-      clearChallenge(); show("login", "Email verified. Sign in with the password you chose."); password.focus();
+      clearChallenge();
+      // Refreshing after verification should open sign-in. Keep the email and code out of the URL.
+      try { window.history?.replaceState(null, "", appPath("/login" + accountSuffix, document)); }
+      catch { /* A browser blocking history changes can still show the login form. */ }
+      show("login", result.existingAccount === true
+        ? "This email already has an account. Use your existing password or reset it."
+        : "Email verified. Sign in to get started.");
+      password.focus();
     }, codeRejected);
   });
   function resendCode() {
@@ -223,12 +260,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
   });
   submit("reset", () => {
     if (!challenge || !validCode(resetCode.value)) return;
-    const problem = passwordError(resetPassword.value);
-    if (problem) {
-      report(problem, true);
-      resetPassword.focus();
-      return;
-    }
+    if (!validNewPassword(resetPassword)) return;
     if (!resetPasswords.matches()) return;
     return perform("Saving your new password…", async () => {
       const result = await request("reset", {challenge, code: resetCode.value, password: resetPassword.value});
