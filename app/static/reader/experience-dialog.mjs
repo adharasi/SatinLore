@@ -46,14 +46,14 @@ export function mountExperienceDialog({document, openDialog, closeDialog, save, 
     const onboarding = initial || preview;
     fill(values);
     node("heading").textContent = onboarding ? "How should your toy feel?" : "Device preferences";
-    node("intro").textContent = preview ? "Try the same questions a new reader sees." :
-      account ? "These choices are saved to your account. Change them anytime in Settings." :
+    node("intro").textContent = preview ? "Try these settings without changing your preferences." :
+      account ? "Your preferences will be saved to your account. You can change them in Settings." :
       "These choices apply for this visit.";
     node("preview-note").hidden = !preview;
     node("questions").hidden = false;
     node("next").hidden = !onboarding || Boolean(continuation);
     node("save").hidden = false;
-    node("save").textContent = onboarding ? "Save and continue" : "Save preferences";
+    node("save").textContent = preview ? "Continue" : initial && !continuation ? "Save and pair toy" : "Save preferences";
     node("later").textContent = onboarding ? "Not now" : "Cancel";
     node("reset").hidden = onboarding;
     node("stop").hidden = !canStop;
@@ -76,18 +76,18 @@ export function mountExperienceDialog({document, openDialog, closeDialog, save, 
     visit?.onDefer?.();
     close({proceed: true});
   });
-  node("close").addEventListener("click", () => close({proceed: true}));
+  node("close").addEventListener("click", () => node("later").click());
   dialog.addEventListener("cancel", event => {
     event.preventDefault();
-    if (!node("save").disabled) close({proceed: true});
+    if (!node("save").disabled) node("later").click();
   });
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const active = visit;
     if (!active || node("save").disabled || node("save").hidden) return;
     if (active.preview) {
-      node("heading").textContent = "Onboarding preview complete";
-      node("intro").textContent = "In first-time setup, the next step helps you pair and check your toy.";
+      node("heading").textContent = "Setup preview complete";
+      node("intro").textContent = "When you’re ready, choose Connect toy in the reader.";
       node("questions").hidden = true;
       node("save").hidden = true;
       node("later").textContent = "Back to Settings";

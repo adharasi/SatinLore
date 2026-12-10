@@ -565,7 +565,7 @@ try {
   await expect(second.page.locator("#experience-dialog")).toBeHidden();
   await expect(second.page.locator("#nocturne-peak-settings")).toBeHidden();
   await second.page.locator("#open-app-settings").click();
-  const preview = second.page.getByRole("button", {name: "Preview onboarding"});
+  const preview = second.page.getByRole("button", {name: "Preview setup"});
   const savedExperience = {...second.account.preferences.experience};
   await preview.click();
   await expect(second.page.getByRole("heading", {name: "How should your toy feel?"})).toBeVisible();
@@ -574,7 +574,7 @@ try {
   await second.page.locator("#experience-quiet").selectOption("edging");
   await expect(second.page.locator("#experience-quiet-help")).toBeVisible();
   await second.page.locator("#experience-save").click();
-  await expect(second.page.getByRole("heading", {name: "Onboarding preview complete"})).toBeVisible();
+  await expect(second.page.getByRole("heading", {name: "Setup preview complete"})).toBeVisible();
   await expect(second.page.locator("#setup-dialog")).toBeHidden();
   assert.deepEqual(second.account.preferences.experience, savedExperience, "The onboarding preview does not write account preferences.");
   await second.page.getByRole("button", {name: "Back to Settings"}).click();
@@ -634,11 +634,28 @@ try {
   await mobile.page.locator("#setup-close").click();
   await mobile.page.setViewportSize({width: 320, height: 568});
   await mobile.page.evaluate(() => window.scrollTo(0, 0));
+  const home = mobile.page.getByRole("link", {name: "SatinLore home", exact: true});
+  await expect(home).toHaveAttribute("href", "https://satinlore.com/");
+  await expect(home).toHaveAttribute("target", "_blank");
+  await expect(mobile.page.locator("#draft-title")).toHaveAttribute("placeholder", /optional/);
+  await expect(mobile.page.locator("#empty-new-story")).toHaveText("Open file");
   const draftAction = await mobile.page.locator("#open-draft").boundingBox();
   const dock = await mobile.page.locator("#transport").boundingBox();
   assert.ok(draftAction.y + draftAction.height <= dock.y, `A short phone shows Read story above the dock (${draftAction.y + draftAction.height} ≤ ${dock.y}).`);
+  for (const [width, height] of [[390, 844], [421, 740], [540, 720], [700, 760], [1024, 768], [1280, 720], [1366, 768]]) {
+    await mobile.page.setViewportSize({width, height});
+    await mobile.page.evaluate(() => window.scrollTo(0, 0));
+    await expect.poll(() => mobile.page.evaluate(() => {
+      const action = document.getElementById("open-draft").getBoundingClientRect();
+      const dock = document.getElementById("transport").getBoundingClientRect();
+      return document.documentElement.scrollWidth <= innerWidth && action.bottom <= dock.top;
+    }), {message: "Story action fits above playback controls at " + width}).toBe(true);
+  }
+  await mobile.page.setViewportSize({width: 320, height: 568});
   await mobile.page.locator("#draft-story").fill("The receipt listed three cab fares and their payment dates.");
   await mobile.page.locator("#open-draft").click();
+  await expect(mobile.page.locator("#save-status")).toHaveText("Not saved");
+  await expect(mobile.page.locator("#session-only")).toBeHidden();
   await expect(mobile.page.locator("#analysis-status")).toHaveText("No scene changes detected");
   await expect(mobile.page.locator("#story-toy-recommendations")).toBeHidden();
   await mobile.page.goto(origin + "/help");
