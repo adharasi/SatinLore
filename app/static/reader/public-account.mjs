@@ -30,6 +30,40 @@ export const validPassword = value => {
   return length >= 15 && length <= 128 && new TextEncoder().encode(normalized).length <= 512;
 };
 
+export function mountResetPasswords(document) {
+  const node = id => document.getElementById(id);
+  const password = node('public-reset-password'), confirmation = node('public-reset-confirm-password');
+  const toggle = node('public-reset-show-password'), error = node('public-reset-match-error');
+  function reveal(visible) {
+    password.type = confirmation.type = visible ? 'text' : 'password';
+    toggle.textContent = visible ? 'Hide new passwords' : 'Show new passwords';
+    toggle.ariaPressed = String(visible);
+  }
+  function clearError() {
+    confirmation.ariaInvalid = 'false';
+    error.textContent = '';
+    error.hidden = true;
+  }
+  toggle.hidden = false;
+  toggle.addEventListener('click', () => reveal(password.type !== 'text'));
+  for (const field of [password, confirmation]) field.addEventListener('input', clearError);
+  return {
+    reset({keepValues = false} = {}) {
+      reveal(false);
+      clearError();
+      if (!keepValues) password.value = confirmation.value = '';
+    },
+    matches() {
+      if (password.value.normalize('NFC') === confirmation.value.normalize('NFC')) return true;
+      confirmation.ariaInvalid = 'true';
+      error.hidden = false;
+      error.textContent = 'Your new passwords don’t match. Enter the same password in both fields.';
+      confirmation.focus();
+      return false;
+    },
+  };
+}
+
 export function accountContinuation(search = '') {
   const source = new URLSearchParams(search), continuation = new URLSearchParams();
   const ref = source.get('ref'), order = source.get('order');
@@ -69,6 +103,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
   const email = node('public-email'), password = node('public-password'), remember = node('public-remember');
   const forgotEmail = node('public-forgot-email'), resetPassword = node('public-reset-password');
   const resetCode = node('public-reset-code');
+  const resetPasswords = mountResetPasswords(document);
   prepareCodeEntry(resetCode, status);
   const changePasswordForm = node('public-change-password-form');
   const currentPassword = node('public-current-password'), newPassword = node('public-new-password');
@@ -116,7 +151,8 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
   function clearForm() {
     clearChallenge(); view = 'login';
     resetPasswordManagement();
-    for (const input of [email, password, forgotEmail, resetPassword]) input.value = '';
+    resetPasswords.reset();
+    for (const input of [email, password, forgotEmail]) input.value = '';
     remember.checked = false;
   }
   function resetPasswordManagement() {
@@ -126,7 +162,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
   }
   function showView(name, inputEmail = '', message = '') {
     password.value = '';
-    if (name !== 'reset' || view !== 'reset') resetPassword.value = '';
+    resetPasswords.reset({keepValues: name === 'reset' && view === 'reset'});
     if (name !== 'reset') {
       clearChallenge();
       views[name][1].value = inputEmail;
@@ -190,6 +226,7 @@ export function mountPublicAccount({document, openDialog, closeDialog, onVerifie
   submit('public-reset-form', () => {
     if (!challenge || !validCode(resetCode.value)) return;
     if (!validPassword(resetPassword.value)) { status.textContent = invalidPassword; resetPassword.focus(); return; }
+    if (!resetPasswords.matches()) return;
     return perform(() => request('reset', {challenge, code: resetCode.value, password: resetPassword.value}), value => {
       if (value?.reset !== true) throw new Error();
       showView('login', challengeEmail, 'Password changed. Sign in with your new password.');

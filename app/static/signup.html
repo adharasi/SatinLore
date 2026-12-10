@@ -76,6 +76,10 @@
         <label for="public-reset-password">New password</label>
         <input id="public-reset-password" name="password" type="password" autocomplete="new-password" aria-describedby="reset-password-help" maxlength="256" required>
         <p id="reset-password-help" class="note">Use 15 to 128 characters.</p>
+        <label for="public-reset-confirm-password">Confirm new password</label>
+        <input id="public-reset-confirm-password" name="confirm-password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="public-reset-match-error" required>
+        <p id="public-reset-match-error" class="signup-status" role="status" data-error hidden></p>
+        <button id="public-reset-show-password" class="quiet-button" type="button" aria-controls="public-reset-password public-reset-confirm-password" aria-pressed="false" hidden>Show new passwords</button>
         <button id="public-reset" type="submit" class="primary signup-primary">Save new password</button>
         <div class="signup-actions"><button id="public-reset-back" class="quiet-button" type="button">Change email</button><button id="public-resend-reset" class="quiet-button" type="button">Send a new code</button></div>
       </form>
