@@ -44,6 +44,50 @@ export function mountSignupPage({document, window, request = (action, body) => r
   const accountSuffix = billing || feedback ? `?${continuation}` : "";
   const destination = appPath(billing ? `/billing${billingSuffix}` : feedback ? "/support" : "/", document);
   let view = initialView, challenge = "", challengeEmail = "", busy = false, canResend = false, timer;
+  let passwordEdit = 0;
+
+  if (appBasePath(document) === "/beta") {
+    node("register-password-actions").hidden = false;
+    node("login-paste").hidden = false;
+    function fillPassword(field, value) {
+      field.value = value;
+      field.dispatchEvent(new window.Event("input", {bubbles: true}));
+      field.focus();
+    }
+    for (const [name, field] of [["register", registrationPassword], ["login", password]]) {
+      const paste = node(name + "-paste"), notice = node(name + "-password-status");
+      actions.push(paste);
+      field.addEventListener("input", () => { passwordEdit++; notice.textContent = ""; });
+      paste.addEventListener("click", async () => {
+        const edit = ++passwordEdit;
+        let text;
+        try { text = await window.navigator.clipboard.readText(); }
+        catch { /* Browser permissions can require pasting directly into the input. */ }
+        if (edit !== passwordEdit || view !== name || busy) return;
+        if (!text) {
+          field.focus();
+          notice.textContent = text === "" ? "Your browser clipboard is empty. Copy your password, then paste it in this field."
+            : "Paste in the password field using your keyboard, or touch and hold the field and choose Paste.";
+          return;
+        }
+        fillPassword(field, text);
+        notice.textContent = "Password pasted.";
+      });
+    }
+    const generate = node("register-generate");
+    if (typeof window.crypto?.getRandomValues === "function") {
+      generate.hidden = false;
+      actions.push(generate);
+      generate.addEventListener("click", () => {
+        const alphabet = "abcdefghijkmnpqrstuvwxyz23456789";
+        const bytes = window.crypto.getRandomValues(new Uint8Array(25));
+        const characters = Array.from(bytes, byte => alphabet[byte % alphabet.length]).join("");
+        revealPassword(false);
+        fillPassword(registrationPassword, characters.match(/.{5}/gu).join("-"));
+        node("register-password-status").textContent = "Password generated. Use Show to save it in your password manager before creating your account.";
+      });
+    }
+  }
 
   function report(message, error = false) {
     status.textContent = message;
@@ -72,6 +116,8 @@ export function mountSignupPage({document, window, request = (action, body) => r
     resend.disabled = resetResend.disabled = busy || !canResend;
   }
   function show(nextView, message = "") {
+    passwordEdit++;
+    node("register-password-status").textContent = node("login-password-status").textContent = "";
     revealPassword(false);
     view = nextView;
     report(message);
@@ -85,6 +131,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
   }
   async function perform(message, operation) {
     if (busy) return;
+    passwordEdit++;
     busy = true; report(message); render();
     try { await operation(); }
     catch (error) {
