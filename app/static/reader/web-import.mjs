@@ -83,7 +83,11 @@ export class WebStoryImporter {
       return await Promise.race([work(), new Promise((_, reject) => {
         timer = setTimeout(() => { controller.abort(); reject(new Error("The link took too long. Try an HTML download instead.")); }, this.timeoutMs);
       })]);
-    } catch (error) { if (generation !== this.generation) return null; throw error; }
+    } catch (error) {
+      if (generation !== this.generation) return null;
+      if (error instanceof TypeError) throw new Error("The story link couldn’t be read. Check your connection, paste your story, or add an AO3 HTML file.");
+      throw error;
+    }
     finally { clearTimeout(timer); controller.abort(); if (this.controller === controller) this.controller = null; }
   }
 }
@@ -100,7 +104,8 @@ export function extractDownloadedStory(html, { parser = globalThis.DOMParser } =
   const content = document.querySelector("#satinlore-file-root")?.content;
   if (!content) throw new Error("This HTML download could not be read. Paste its story text instead.");
   const title = content.querySelector("h2.title, #preface h1")?.textContent || "Imported story";
-  const prose = [...content.querySelectorAll("#chapters > .userstuff:not(.notes), #chapters > .chapter > .userstuff:not(.notes)")].filter(node => !node.parentElement?.closest(".userstuff"));
+  const proseSelector = "#chapters > .userstuff:not(.notes), #chapters > .chapter > .userstuff:not(.notes)";
+  const prose = [...content.querySelectorAll(proseSelector)].filter(node => !node.parentElement?.closest(proseSelector));
   if (!prose.length) throw new Error("Choose the HTML file from AO3's Download menu, or paste the story text instead.");
   const sections = [];
   for (const node of prose) {
@@ -123,6 +128,7 @@ export async function readStoryFile(file, options = {}) {
   if (file.size > (html ? MAX_HTML_FILE_BYTES : MAX_TEXT_BYTES)) throw new Error(html ? "Choose an HTML download no larger than 2 MB." : "Choose a story no larger than 500 KB.");
   let text; try { text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()); }
   catch { throw new Error("Choose a readable UTF-8 story file."); }
+  if (!text.trim()) throw new Error("This file is empty. Choose a file with story text, or paste your story.");
   if (html) return extractDownloadedStory(text, options);
   text = preparePlainStoryText(text);
   const paragraphs = splitText(text);

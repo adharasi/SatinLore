@@ -967,9 +967,11 @@ async function refinementChecks(page, setPromptReply, verifyFixtureImport) {
   };
   page.on("request", resourceMonitor);
   const html = '<!doctype html><html><head><style>@import "https://example.invalid/satinlore-import-test.css";</style></head><body>' +
-    '<h2 class="title">Download fixture</h2><div id="chapters"><div class="userstuff"><p>A quiet downloaded paragraph.</p>' +
+    '<div id="preface"><div class="meta"><h1>Download fixture</h1></div></div><div id="chapters" class="userstuff">' +
+    '<div class="meta group"><h2>Chapter 1</h2><blockquote class="userstuff">A chapter summary.</blockquote></div>' +
+    '<div class="userstuff"><p>A quiet downloaded paragraph.</p>' +
     '<script>globalThis.__downloadExecuted = true;</script><img src="https://example.invalid/satinlore-import-test.png" onerror="globalThis.__downloadExecuted=true">' +
-    '<p>A second neutral paragraph.</p></div></div></body></html>';
+    '</div><div class="meta group"><h2>Chapter 2</h2></div><div class="userstuff"><p>A second neutral paragraph.</p></div></div></body></html>';
   await newDialog(page);
   await page.locator("#story-title-input").fill("");
   await verifyFixtureImport(async () => {
@@ -977,7 +979,7 @@ async function refinementChecks(page, setPromptReply, verifyFixtureImport) {
     await page.locator("#new-story-dialog").waitFor({state: "hidden"});
     await analysed(page);
     assert.equal(await page.locator("#story-title").textContent(), "Download fixture");
-    assert.equal(await page.locator(".story-paragraph").count(), 2);
+    assert.deepEqual(await page.locator(".story-paragraph").allTextContents(), ["A quiet downloaded paragraph.", "A second neutral paragraph."]);
     assert.equal(await page.locator("#paragraph img, #paragraph script, #paragraph style").count(), 0);
     assert.equal(await page.evaluate(() => globalThis.__downloadExecuted), undefined);
     assert.deepEqual(resourceRequests, [], "Downloaded HTML stays inert and loads no remote resources.");

@@ -130,6 +130,8 @@ test("browser import is explicit, same-origin, validated and cancelled imports c
   const pending = delayed.read(AO3); delayed.invalidate(); finish(response()); assert.equal(await pending, null);
   const invalid = new WebStoryImporter({ fetcher: async () => Response.json({ ...parsed, text: "a".repeat(500001), source: "AO3", scope: "entire work" }) });
   await assert.rejects(invalid.read(AO3), /500 KB/);
+  const offline = new WebStoryImporter({ fetcher: async () => { throw new TypeError("Failed to fetch"); } });
+  await assert.rejects(offline.read(AO3), /Check your connection.*paste your story/);
   const denied = new WebStoryImporter({ fetcher: async () => new Response(null, { status: 403 }) });
   await assert.rejects(denied.read(AO3), /sign-in/);
   const stalled = new WebStoryImporter({ timeoutMs: 5, fetcher: () => new Promise(() => {}) });
@@ -158,6 +160,8 @@ test("local story files remain local and respect file type, UTF-8 and reader bou
   assert.deepEqual(await readStoryFile(file), parsed);
   assert.deepEqual(await readStoryFile(new File(["A train waited.\r\nThe clock struck eight."], file.name)), parsed);
   await assert.rejects(readStoryFile(new File(["no"], "story.pdf")), /text file|HTML/);
+  await assert.rejects(readStoryFile(new File([" \n "], "empty.txt")), /file is empty/);
+  await assert.rejects(readStoryFile(new File([], "empty.html")), /file is empty/);
   await assert.rejects(readStoryFile(new File([new Uint8Array([255])], "story.txt")), /UTF-8/);
   await assert.rejects(readStoryFile(new File(["a".repeat(500001)], "story.txt")), /500 KB/);
 });
