@@ -831,3 +831,106 @@ test("Endive portal cancellation timestamps preserve the paid period across retr
     assert.deepEqual(await grant(), paid);
   }
 });
+
+async function pendingBetaCheckout(t, selected = monthly) {
+  const commerce = sqliteNamespace(t, SatinLoreCommerce);
+  const flags = {...stripeFlags, COMMERCE: commerce, BETA_PREVIEW_PREFIX: "/beta"};
+  const sessionId = "cs_test_ResumeFixture";
+  const hosted = "https://checkout.stripe.com/g/pay/" + sessionId + "#provider-session";
+  let stripeSession, changes = {}, responseStatus = 200;
+  const calls = [];
+  const { request, owner, other } = fixture(t, { billingFetcher: async (url, init) => {
+    const path = new URL(url).pathname;
+    calls.push({method: init.method, path});
+    if (path === "/v1/checkout/sessions" && init.method === "POST") {
+      stripeSession = {object: "checkout.session", id: sessionId, url: hosted, client_reference_id: init.body.get("client_reference_id"),
+        mode: selected.kind === "monthly" ? "subscription" : "payment", status: "open", expires_at: Number(init.body.get("expires_at")),
+        livemode: false, amount_total: selected.amountMinor, currency: selected.currency.toLowerCase()};
+      return Response.json(stripeSession);
+    }
+    if (path === "/v1/checkout/sessions/" + sessionId && init.method === "GET") {
+      return Response.json({...stripeSession, ...changes}, {status: responseStatus});
+    }
+    return new Response(null, {status: 404});
+  } });
+  const betaCookie = cookie => cookie.replace("__Host-satinlore-reader=", "__Secure-satinlore-beta-reader=");
+  const use = (path, options = {}) => request(BILLING_API + "/" + path, {flags, cookie: betaCookie(owner), ...options});
+  const purchase = await json(use("checkout", {body: checkoutForm({}, selected)}));
+  const id = purchase.checkout.id;
+  return { id, hosted, sessionId, calls, use, other: betaCookie(other), ledger: commerce.get("stripe-test:launch").db,
+    resume: (options = {}) => use("resume-checkout", {body: {id}, ...options}),
+    setProvider: (overrides, status = 200) => { changes = overrides; responseStatus = status; },
+  };
+}
+
+test("beta reader resumes their pending monthly order twice through its original Stripe session", async t => {
+  const { use, resume, hosted, sessionId, other, calls } = await pendingBetaCheckout(t);
+  const {subscription} = await json(use("subscription"));
+  assert.equal(subscription.canResumeCheckout, true);
+  assert.equal(subscription.resumeSessionId, undefined);
+  assert.equal((await json(use("subscription", {cookie: other}))).subscription, null);
+  await json(resume({cookie: other}), 404);
+  await json(resume({cookie: undefined}), 401);
+  await json(resume({source: "https://outside.example.test"}), 403);
+  assert.deepEqual(calls, [{method: "POST", path: "/v1/checkout/sessions"}]);
+  for (let attempt = 0; attempt < 2; attempt++) assert.deepEqual(await json(resume()), {checkoutUrl: hosted});
+  assert.deepEqual(calls.slice(1), Array(2).fill({method: "GET", path: "/v1/checkout/sessions/" + sessionId}));
+});
+
+test("beta resume refuses an expired, completed, mismatched or unavailable Stripe session", async t => {
+  const { use, id, resume, hosted, calls, sessionId, setProvider } = await pendingBetaCheckout(t);
+  for (const changes of [{status: "complete"}, {expires_at: Math.floor(Date.now() / 1000) - 1},
+    {mode: "payment"}, {amount_total: 100}, {currency: "gbp"}, {client_reference_id: randomUUID()}, {object: "subscription"}, {id: "cs_test_Other"},
+    {url: hosted.replace("ResumeFixture", "Other")}, {url: hosted.replace("checkout.stripe.com", "checkout.stripe.com.invalid")},
+    {amount_total: 299}, {currency: "eur"}, {livemode: true}]) {
+    setProvider(changes);
+    const callsBefore = calls.length;
+    const response = await resume();
+    assert.deepEqual(calls.slice(callsBefore), [{method: "GET", path: "/v1/checkout/sessions/" + sessionId}]);
+    assert.ok([409, 503].includes(response.status), JSON.stringify(changes));
+    const body = await response.json();
+    assert.ok(body.error, JSON.stringify(changes));
+    assert.equal(body.checkoutUrl, undefined);
+    assert.equal((await json(use("order?id=" + id))).checkout.status, "pending");
+  }
+  setProvider({}, 503);
+  await json(resume(), 503);
+  assert.equal((await json(use("order?id=" + id))).checkout.status, "pending");
+  setProvider({status: "expired"});
+  await json(resume(), 409);
+  assert.equal((await json(use("order?id=" + id))).checkout.status, "cancelled");
+  assert.notEqual((await json(use("subscription"))).subscription.canResumeCheckout, true);
+  assert.equal(calls.filter(call => call.method === "POST").length, 1);
+});
+
+test("local expiration, closure or missing provider ID disables beta resume before contacting Stripe", async t => {
+  const { use, id, sessionId, resume, ledger, calls } = await pendingBetaCheckout(t);
+  const original = ledger.prepare("SELECT expires_at FROM commerce_orders WHERE id=?").get(id);
+  const expiry = ledger.prepare("UPDATE commerce_orders SET expires_at=? WHERE id=?");
+  expiry.run(Date.now() - 1, id);
+  const noResume = async () => {
+    assert.notEqual((await json(use("subscription"))).subscription.canResumeCheckout, true);
+    await json(resume(), 409);
+    assert.equal(calls.length, 1);
+  };
+  await noResume();
+  expiry.run(original.expires_at, id);
+  const stored = ledger.prepare("UPDATE commerce_checkout_closures SET session_id=? WHERE order_id=?");
+  stored.run(null, id);
+  await noResume();
+  stored.run(sessionId, id);
+  const {subject} = ledger.prepare("SELECT subject FROM commerce_orders WHERE id=?").get(id);
+  ledger.prepare("INSERT INTO commerce_account_closures(subject,started_at) VALUES(?,?)").run(subject, Date.now());
+  await noResume();
+  ledger.prepare("DELETE FROM commerce_account_closures WHERE subject=?").run(subject);
+  for (const status of ["cancelled", "paid"]) {
+    ledger.prepare("UPDATE commerce_orders SET status=? WHERE id=?").run(status, id);
+    await noResume();
+  }
+});
+
+test("a one-time Stripe order cannot be resumed through the monthly subscription endpoint", async t => {
+  const {resume, calls} = await pendingBetaCheckout(t, plan);
+  await json(resume(), 404);
+  assert.equal(calls.length, 1);
+});

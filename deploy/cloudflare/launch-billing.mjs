@@ -1,11 +1,11 @@
 import { billingIdentity, accountJson, AccountError } from "./accounts.mjs";
-import { launchCommerceNamespace, stripeTestRealm, listCommerceRecords, rememberCheckoutSession, quoteCheckout, readCheckout, readSubscription, reconcilePayments, reserveCheckout, reverseCheckout, saveAffiliate,
+import { launchCommerceNamespace, stripeTestRealm, cancelCheckout, listCommerceRecords, rememberCheckoutSession, quoteCheckout, readCheckout, readSubscription, reconcilePayments, reserveCheckout, reverseCheckout, saveAffiliate,
   savePromotion, settleCheckout, settleSubscription, updateSubscriptionLifecycle } from "./commerce.mjs";
 import { APP_ORIGIN } from "./public-auth.mjs";
 import { launchUsageConfigured } from "./launch-usage.mjs";
 import { analysisConfigured } from "./scene-analysis.mjs";
 import { LAUNCH_PLANS, MONTHLY_PERIOD } from "./launch-plans.mjs";
-import { stripeCancelUrl, stripeCheckout, stripeConfigured, stripeIdentifier } from "./stripe-billing.mjs";
+import { stripeCancelUrl, stripeCheckout, stripeConfigured, stripeIdentifier, stripePendingCheckout } from "./stripe-billing.mjs";
 
 export const BILLING_API = "/api/billing";
 export const BILLING_ADMIN_API = "/api/billing-admin";
@@ -205,8 +205,9 @@ async function manageSubscription(request, env, {subject, session, reverify, bil
   const {subscription} = await response.json();
   if (!cancel) {
     if (!subscription) return json({subscription: null});
-    const {providerSaleId, provider, ...publicFields} = subscription;
-    return json({subscription: {...publicFields, ...(provider === "stripe" ? {provider} : {})}});
+    const {providerSaleId, provider, resumeSessionId, ...publicFields} = subscription;
+    const canResume = resumeSessionId && env.BETA_PREVIEW_PREFIX === "/beta" && launchBillingAvailable(env);
+    return json({subscription: {...publicFields, ...(provider === "stripe" ? {provider} : {}), ...(canResume ? {canResumeCheckout: true} : {})}});
   }
   if (subscription?.id !== id || subscription.renews !== true) {
     return json({error: "This subscription cannot be cancelled from this account."}, 404);
@@ -221,6 +222,36 @@ async function manageSubscription(request, env, {subject, session, reverify, bil
   const params = {saleID: subscription.providerSaleId, shopID: env.VEROTEL_SHOP_ID, version: "4"};
   params.signature = await flexPaySignature(env.VEROTEL_SIGNATURE_KEY, params);
   return json({cancelUrl: `${CANCEL_PAGE}?${new URLSearchParams(params)}`});
+}
+
+async function resumeCheckout(request, namespace, env, {subject, session, reverify, billingFetcher}) {
+  if (request.method !== "POST") return json({error: "Use the checkout controls."}, 405);
+  if (!mutable(request)) return json({error: "Use the checkout controls on SatinLore."}, 403);
+  const body = await accountJson(request, APP_ORIGIN, 512);
+  if (!body || Object.keys(body).length !== 1 || !orderId.test(body.id ?? "")) return json({error: "Choose a valid order."}, 400);
+  const read = () => readSubscription(namespace, {subject});
+  const current = await read();
+  if (!current.ok) return publicResult(current);
+  const {subscription} = await current.json();
+  if (subscription?.id !== body.id) return json({error: "Checkout could not be found."}, 404);
+  const unavailable = () => json({error: "This checkout is no longer open. Refresh Plans & usage to check its status."}, 409);
+  if (!subscription.resumeSessionId) return unavailable();
+  const remote = await stripePendingCheckout(subscription, env, billingFetcher);
+  if (remote?.status === "expired") {
+    // Only a verified expired session releases the hold. A completed checkout may still be awaiting its webhook.
+    const closed = await cancelCheckout(namespace, {id: body.id, subject});
+    if (!closed.ok) return publicResult(closed);
+  }
+  if (remote?.status !== "open") return unavailable();
+  const renewed = await reverify();
+  if (!renewed || renewed.subject !== session.subject || renewed.billingGeneration !== session.billingGeneration ||
+      renewed.expiresAt <= Date.now()) return json({error: "Sign in again to continue."}, 401);
+  // The reader can delete the account or Stripe can settle this order during the provider lookup.
+  const latest = await read();
+  if (!latest.ok) return publicResult(latest);
+  const after = (await latest.json()).subscription;
+  if (after?.id !== body.id || after.resumeSessionId !== subscription.resumeSessionId) return unavailable();
+  return json({checkoutUrl: remote.url});
 }
 
 export async function handleBilling(request, env, {config, session, reverify, billingFetcher}) {
@@ -242,6 +273,11 @@ export async function handleBilling(request, env, {config, session, reverify, bi
       return await publicResult(await readCheckout(namespace, {subject, id}));
     }
     if (!launchBillingAvailable(env)) return json({error: "Purchases are currently unavailable."}, 503);
+    if (pathname === `${BILLING_API}/resume-checkout`) {
+      if (env.BETA_PREVIEW_PREFIX !== "/beta" || !stripeTestRealm(env)) return json({error: "Not found."}, 404);
+      if (search) return json({error: "Use the checkout controls."}, 400);
+      return await resumeCheckout(request, namespace, env, {subject, session, reverify, billingFetcher});
+    }
     const plans = catalog(env);
     if (pathname === `${BILLING_API}/plans` && request.method === "GET" && !search) {
       return json({plans: [...plans.values()], ...(stripe ? {provider: "stripe"} : {})});

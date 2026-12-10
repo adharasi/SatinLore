@@ -6,7 +6,7 @@ There are separate gates: **S** for the software experience and **H** for physic
 
 ## Launch reader and private test workspace
 
-The launch branch serves physical pairing and reading on the app homepage. The separate [private launch preview](beta-preview.md) at `/beta/` runs accounts, Stripe sandbox checkout, token metering, founder billing admin and the simulator behind a dedicated Access audience and an approved tester policy. The local test build and separately authorised recording and Alpha environments retain their workflows. The [launch runbook](launch-rollout.md) covers production deployment after the beta, merchant, email and physical device checks.
+The launch branch serves physical pairing and reading on the app homepage. The separate [private launch preview](beta-preview.md) at `/beta/` runs accounts, Stripe sandbox checkout, token metering, founder billing admin and the simulator behind a dedicated Access audience and an approved tester policy. The owner of an unfinished monthly Stripe sandbox checkout can reopen the same session from Plans & usage. The local test build and separately authorised recording and Alpha environments retain their workflows. The [launch runbook](launch-rollout.md) covers production deployment after the beta, merchant, email and physical device checks.
 
 ## Defaults and contextual Nocturne — 5 November 2026
 
