@@ -14,6 +14,9 @@ const APP_ORIGIN = "https://app.satinlore.com";
 const ALLOWED_ORIGINS = new Set([APP_ORIGIN, "https://beta.satinlore.com"]);
 const INTERNAL_ORIGIN = "https://accounts.internal";
 const ENSURE_EMAIL_ACCOUNT = "/internal/ensure-email-account";
+const PENDING_DELETION = "pending-email-deletion";
+const DELETION_RETRY_MS = 60_000;
+const deletionPending = () => result({error: "Account deletion is in progress. SatinLore will retry automatically."}, 503);
 const LIBRARY_KEY = "cloud-library:v1";
 const LIBRARY_MAX_BYTES = 1_900_000;
 const LIBRARY_BODY_BYTES = LIBRARY_MAX_BYTES + 512;
@@ -184,10 +187,45 @@ async function librarySnapshot(storage) {
     stories: library.entries.map(entry => storedStory(entry, textByKey.get(storyKey(entry.id)))) };
 }
 
+async function eraseProfile(txn, state, now) {
+  state.account = null; state.presets = [];
+  state.deletedAt = now;
+  const library = await txn.get(LIBRARY_KEY);
+  if (library) await txn.delete([LIBRARY_KEY, ...library.entries.map(entry => storyKey(entry.id))]);
+}
+
 /** SQLite-backed Durable Object KV keeps each private text separate from frequently changed metadata. */
 export class ReaderAccount {
-  constructor(ctx, _env) { this.storage = ctx.storage; this.queue = Promise.resolve(); }
+  constructor(ctx, env) { this.storage = ctx.storage; this.auth = env.PUBLIC_READER_AUTH; this.queue = Promise.resolve(); }
   exclusive(task) { const pending = this.queue.then(task, task); this.queue = pending.catch(() => {}); return pending; }
+  async finishDeletion(pending) {
+    // Re-arm before the RPC so even a lost acknowledgement or isolate restart makes progress.
+    await this.storage.setAlarm(Date.now() + DELETION_RETRY_MS);
+    try {
+      const auth = this.auth.get(this.auth.idFromName("public-reader-auth:v1"));
+      const response = await auth.fetch("https://reader-auth.internal/revoke", {
+        method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(pending),
+      });
+      if (!response.ok) return deletionPending();
+    } catch { return deletionPending(); }
+    const state = await this.storage.transaction(async txn => {
+      const state = await txn.get("state") || emptyState();
+      if (state.revision !== pending.revision) fail("Your account changed before deletion could finish.", 409);
+      await eraseProfile(txn, state, Date.now());
+      state.revision++;
+      await txn.put("state", state);
+      await txn.delete(PENDING_DELETION);
+      await txn.deleteAlarm();
+      return state;
+    });
+    return result({ok: true, ...snapshot(state)});
+  }
+  async alarm() {
+    return this.exclusive(async () => {
+      const pending = await this.storage.get(PENDING_DELETION);
+      if (pending) await this.finishDeletion(pending);
+    });
+  }
   async handleLibrary(request) {
     if (request.headers.get("Origin") !== APP_ORIGIN || request.headers.get("X-SatinLore-Account-Mode") !== "email") {
       return result({ error: "Sign in with your SatinLore account to use cloud saving." }, 403);
@@ -255,6 +293,8 @@ export class ReaderAccount {
     if (url.origin !== INTERNAL_ORIGIN || url.search || !ALLOWED_ORIGINS.has(request.headers.get("Origin"))) {
       return result({ error: "Not found." }, 404);
     }
+    const pending = await this.storage.get(PENDING_DELETION);
+    if (pending) return deletionPending();
     if (url.pathname === ENSURE_EMAIL_ACCOUNT) {
       if (request.method !== "POST" || request.headers.get("Origin") !== APP_ORIGIN) return result({ error: "Not found." }, 404);
       const body = await accountJson(request);
@@ -298,6 +338,19 @@ export class ReaderAccount {
       if (!exact(body, ["id", "expectedRevision"]) || typeof body.id !== "string" || !UUID.test(body.id)) fail();
     } else if (!exact(body, ["confirm", "expectedRevision"]) || body.confirm !== true) fail("Confirm deletion before removing your account data.");
     const now = Date.now();
+    if (url.pathname === "/api/account/delete" && request.headers.get("X-SatinLore-Account-Mode") === "email") {
+      const subject = request.headers.get("X-SatinLore-Deletion-Subject");
+      if (!/^email-v1:[a-f0-9]{64}$/.test(subject)) return result({error: "Verified account required."}, 403);
+      const pending = {subject, revision: body.expectedRevision};
+      // Commit the background retry with the intent before attempting either destructive step.
+      await this.storage.transaction(async txn => {
+        const state = await txn.get("state") || emptyState();
+        if (state.revision !== body.expectedRevision) fail("Your account changed in another tab. Reload before deleting it.", 409);
+        await txn.put(PENDING_DELETION, pending);
+        await txn.setAlarm(now + DELETION_RETRY_MS);
+      });
+      return this.finishDeletion(pending);
+    }
     const updated = await this.storage.transaction(async txn => {
       const state = await txn.get("state") || emptyState();
       if (state.revision !== body.expectedRevision) fail("Your account changed in another tab. Reload before saving.", 409);
@@ -306,10 +359,7 @@ export class ReaderAccount {
         state.account = { id: crypto.randomUUID(), createdAt: now, adultConfirmedAt: now };
       } else if (url.pathname === "/api/account/delete") {
         // Retain stale-write guards and rate counters after removing the account and presets.
-        state.account = null; state.presets = [];
-        state.deletedAt = now;
-        const library = await txn.get(LIBRARY_KEY);
-        if (library) await txn.delete([LIBRARY_KEY, ...library.entries.map(entry => storyKey(entry.id))]);
+        await eraseProfile(txn, state, now);
       } else {
         if (!state.account) fail("Create your account before saving presets.", 409);
         if (url.pathname === "/api/presets") {
@@ -383,6 +433,9 @@ export async function handleAccount(request, env, { config, session } = {}) {
     // Do not forward cookies, JWTs, email, user-supplied account identifiers or URLs.
     const headers = new Headers({ Origin: config.origin });
     if (emailMode) headers.set("X-SatinLore-Account-Mode", "email");
+    if (emailMode && request.method === "POST" && url.pathname === "/api/account/delete") {
+      headers.set("X-SatinLore-Deletion-Subject", session.subject);
+    }
     if (libraryRequest) headers.set("X-SatinLore-Account-Expires-At", String(session.expiresAt));
     if (stream || body !== undefined) headers.set("Content-Type", "application/json");
     // The DO reads and validates bounded library JSON. Avoid parsing private, potentially large text twice.

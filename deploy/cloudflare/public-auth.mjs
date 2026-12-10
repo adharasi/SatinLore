@@ -134,13 +134,7 @@ export async function verifyPublicReader(request, config) {
   }
 }
 
-export async function revokePublicReader(config, session) {
-  try {
-    const response = await authStore(config, "revoke", { subject: session.subject });
-    if (response.ok) return { "Set-Cookie": readerCookie(config) };
-  } catch { /* The caller reports that revocation was not confirmed. */ }
-  return null;
-}
+export function clearedReaderCookie(config) { return readerCookie(config); }
 
 const exact = (value, ...keys) => value && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
@@ -350,6 +344,7 @@ export class PublicReaderAuth {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS registration_terms (
       subject TEXT PRIMARY KEY REFERENCES password_credentials(subject) ON DELETE CASCADE, version TEXT NOT NULL, accepted_at INTEGER NOT NULL)`);
     this.sql.exec("CREATE TABLE IF NOT EXISTS verified_welcome_grants (subject TEXT PRIMARY KEY, awarded_at INTEGER NOT NULL, revoked_at INTEGER)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS account_deletion_receipts (subject TEXT PRIMARY KEY, revision INTEGER NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, subject TEXT NOT NULL, expires INTEGER NOT NULL)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS session_subject ON sessions(subject, expires)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS quota (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)");
@@ -572,14 +567,21 @@ export class PublicReaderAuth {
           return json({});
         });
       } else if (url.pathname === "/revoke" && SUBJECT.test(body.subject)) {
-        this.storage.transactionSync(() => {
+        return this.storage.transactionSync(() => {
+          // A retry after an acknowledgement was lost must never revoke a later registration.
+          if (body.revision !== undefined) {
+            if (!Number.isSafeInteger(body.revision) || body.revision < 0) return json({}, 400);
+            const previous = this.sql.exec("SELECT revision FROM account_deletion_receipts WHERE subject=?", body.subject).toArray()[0];
+            if (previous && previous.revision >= body.revision) return json({});
+          }
+          if (body.revision !== undefined) this.sql.exec("INSERT OR REPLACE INTO account_deletion_receipts VALUES(?,?)", body.subject, body.revision);
           this.sql.exec("DELETE FROM challenges WHERE subject = ?", body.subject);
           this.sql.exec("DELETE FROM password_challenges WHERE subject = ?", body.subject);
           this.sql.exec("UPDATE verified_welcome_grants SET revoked_at=? WHERE subject=? AND revoked_at IS NULL", now, body.subject);
           this.sql.exec("DELETE FROM password_credentials WHERE subject = ?", body.subject);
           this.sql.exec("DELETE FROM sessions WHERE subject = ?", body.subject);
+          return json({});
         });
-        return json({});
       } else return json({}, 404);
       if (response.ok) await this.schedule();
       return response;

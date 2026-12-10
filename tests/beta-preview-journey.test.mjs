@@ -258,4 +258,14 @@ test("mounted beta isolates password accounts and supports a sandbox subscriptio
   assert.equal(spent.subscription.used, 16_300);
   assert.equal(spent.subscription.remaining, 2_000_000_000 - 16_300);
   assert.equal(spent.subscription.reserved, 0);
+  // The same verified address can exist in both deployments. Deleting its beta account must reach
+  // the beta auth namespace and clear only the cookie scoped to that mount.
+  const stageDuplicate = (await enroll(stageAuth, productionReader)).split(";")[0];
+  const duplicateProfile = await readJson(beta("/beta/api/account", {cookie: stageDuplicate}));
+  const removed = await beta("/beta/api/account/delete", {cookie: stageDuplicate, body: {confirm: true, expectedRevision: duplicateProfile.revision}});
+  assert.equal((await readJson(removed)).registered, false);
+  assert.match(removed.headers.get("Set-Cookie"), /^__Secure-satinlore-beta-reader=; Path=\/beta;.*Max-Age=0$/);
+  assert.equal((await stageAuth("login", credentials(productionReader))).status, 401);
+  assert.equal((await readJson(productionRequest("/api/account", {cookie: liveCookie}))).registered, true);
+
 });

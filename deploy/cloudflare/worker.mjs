@@ -8,7 +8,7 @@ import { handleBetaRecordings } from "./beta-recordings.mjs";
 import { alphaConfigured, handleAlphaApi, verifyAlphaSession } from "./alpha-study.mjs";
 import { DECISIONS_STORY_STUDY_PATH, WHOLE_STORY_LUNA_STUDY_PATH, handleDecisionsBenchmark, handleSceneAnalysis,
   handleWholeStoryLunaStudy } from "./scene-analysis.mjs";
-import { APP_ORIGIN, handlePublicAuth, publicReaderConfiguration, revokePublicReader, verifyPublicReader } from "./public-auth.mjs";
+import { APP_ORIGIN, handlePublicAuth, publicReaderConfiguration, clearedReaderCookie, verifyPublicReader } from "./public-auth.mjs";
 import { CORPUS_BATCH_STREAM_TYPE, CORPUS_STUDY_PATH, handleCorpusStudy } from "./corpus-study.mjs";
 import { LUNA_CORPUS_PATH, handleLunaCorpus } from "./luna-corpus.mjs";
 import { BILLING_API, BILLING_ADMIN_API, BILLING_POSTBACK, handleBilling, handleBillingAdmin, handleBillingPostback } from "./launch-billing.mjs";
@@ -430,10 +430,8 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
       const accountResponse = await handleAccount(request, env, { config, session });
       if (accountResponse) {
         if (publicAuth && url.pathname === "/api/account/delete" && accountResponse.ok) {
-          const cleared = await revokePublicReader(config, session);
-          if (!cleared) return finish(json({ error: "Your account was removed, but sign-out could not be confirmed. Try signing out again." }, 503));
           const response = new Response(accountResponse.body, accountResponse);
-          response.headers.set("Set-Cookie", cleared["Set-Cookie"]);
+          response.headers.set("Set-Cookie", clearedReaderCookie(config));
           return finish(response);
         }
         return finish(accountResponse);
