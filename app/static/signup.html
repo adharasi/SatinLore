@@ -18,7 +18,10 @@
   </header>
   <main class="signup-main" id="account-content">
     <figure class="signup-cover">
-      <img src="/static/signup-art/letter.webp" width="724" height="724" alt="" fetchpriority="high">
+      <picture>
+        <source media="(max-width: 680px)" srcset="./static/signup-art/letter-banner.webp" width="672" height="404">
+        <img src="/static/signup-art/letter.webp" width="724" height="724" alt="" fetchpriority="high">
+      </picture>
       <figcaption><span>From the reading room</span>
         <blockquote>“It was the longest I could bear to wait without hearing from you.”</blockquote>
         <cite>Yours, in Ink</cite></figcaption>
