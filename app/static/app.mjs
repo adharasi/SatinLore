@@ -2377,8 +2377,20 @@ async function offerExperience(continuation = null) {
   const owner = await loadAccountLibrary();
   if (!owner || !publicSignedIn || owner !== accountLibrary.owner || accountExperience || offeredExperience.has(owner) ||
       document.hidden || anyDialog()) { continuation?.(); return; }
+  const key = storageKey(`satinlore.device-setup-deferred.${owner}`);
+  let deferred = false;
+  try { deferred = window.localStorage.getItem(key) === "1"; }
+  catch { /* In this tab, offeredExperience still works without browser storage. */ }
+  if (deferred) { continuation?.(); return; }
   offeredExperience.add(owner);
-  experienceDialog.open({values: currentExperience(), account: true, initial: true, continuation, opener: $("public-account"), canStop: latest.connected});
+  experienceDialog.open({values: currentExperience(), account: true, initial: true, continuation,
+    opener: $("public-account"), canStop: latest.connected,
+    onDefer() {
+      if (!publicSignedIn || owner !== accountLibrary.owner) return;
+      try { window.localStorage.setItem(key, "1"); }
+      catch { /* The reader can continue even when browser storage is unavailable. */ }
+    },
+  });
 }
 
 function clearAccountLibrary() {
