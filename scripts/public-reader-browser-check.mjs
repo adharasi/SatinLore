@@ -467,6 +467,33 @@ try {
   await expect(page.locator("#position")).toHaveText("Section 2 of 4");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 
+  const recovery = await browserPage(390, desktop.account);
+  await recovery.context.addCookies([{name: "__Host-satinlore-reader", value: "fixture", url: origin, secure: true}]);
+  let libraryOnline = false;
+  await recovery.page.route("**/api/account/library", route => {
+    if (!libraryOnline && route.request().method() === "GET") return route.fulfill({status: 503, json: {error: "Unavailable"}});
+    return route.fallback();
+  });
+  await recovery.page.goto(origin);
+  await expect(recovery.page.locator("#account-library-status")).toHaveText("Your account stories could not load.");
+  await expect(recovery.page.locator("#library-status")).not.toContainText("No stories yet");
+  await recovery.page.locator("#draft-title").fill("Visit-only story");
+  await recovery.page.locator("#draft-story").fill("A reader watched a lantern sway.");
+  await recovery.page.locator("#open-draft").click();
+  await expect(recovery.page.locator("#story-title")).toHaveText("Visit-only story");
+  if (!await recovery.page.locator("#library-panel").isVisible()) await recovery.page.locator("#toggle-library").click();
+  await expect(recovery.page.locator("#account-library-status")).toContainText("could not load");
+  libraryOnline = true;
+  await recovery.page.getByRole("button", {name: "Try again to load account stories"}).click();
+  await expect(recovery.page.locator("#story-list")).toContainText("Synthetic browser story");
+  await expect(recovery.page.locator("#story-title")).toHaveText("Visit-only story");
+  await recovery.page.locator("#library-search").fill("Synthetic browser");
+  await recovery.page.locator("#story-list .story-item").click();
+  await expect(recovery.page.locator("#position")).toHaveText("Section 2 of 4");
+  assert.equal(recovery.posts.some(entry => entry.body.action === "saveStory"), false);
+  assert.equal(await recovery.page.evaluate(() => localStorage.getItem("satinlore.library.v1")), null);
+  await recovery.context.close();
+
   const second = await browserPage(1440, desktop.account);
   await second.page.goto(origin);
   await expect(second.page.locator("html")).toHaveAttribute("data-theme", "dark");

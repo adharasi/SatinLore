@@ -33,7 +33,10 @@ const compiled = await build({stdin: {resolveDir: fileURLToPath(new URL("../", i
   export {PublicReaderAuth, ReaderAccount, SatinLoreCommerce, LaunchUsage, SceneAnalysisBudget} from "./deploy/cloudflare/worker.mjs";
   const worker = createPrivateAppWorker({keyResolver: createLocalJWKSet({keys:[${JSON.stringify(jwk)}]})});
   export default {fetch(request, env, ctx) {
-    const bindings = request.headers.get("X-Fixture-Purchases") === "paused" ? {...env, LAUNCH_BILLING_ENABLED: "false"} : env;
+    const bindings = {...env};
+    if (request.headers.get("X-Fixture-Purchases") === "paused") bindings.LAUNCH_BILLING_ENABLED = "false";
+    if (request.headers.get("X-Fixture-Analysis") === "paused") bindings.LAUNCH_AI_PAUSED = "true";
+    if (request.headers.get("X-Fixture-Analysis") === "month-used") bindings.LAUNCH_AI_MONTHLY_CAP_NANO_USD = "240000";
     return worker.fetch(request, bindings, ctx);
   }};`},
   bundle: true, format: "esm", write: false, external: ["node:crypto"]});
@@ -263,7 +266,7 @@ try {
   await expect(page.getByRole("button", {name: "Cancel renewal"})).toBeHidden();
   await expect(page.locator("#credit-remaining")).toHaveText("349.98");
   await expect(monthlyOption).toBeDisabled();
-  await page.context().setExtraHTTPHeaders({"X-Fixture-Purchases": "paused"});
+  await page.context().setExtraHTTPHeaders({"X-Fixture-Purchases": "paused", "X-Fixture-Analysis": "paused"});
   await page.goto(`${app}/billing`);
   await expect(page.locator("#checkout-note")).toHaveText("Purchases are not open yet.");
   await expect(page.locator("#monthly-options .billing-option")).toHaveCount(3);
@@ -273,6 +276,11 @@ try {
   await expect(page.locator("#subscription-status")).toHaveText("Renewal canceled");
   await expect(page.locator("#credit-remaining")).toHaveText("349.98");
   await expect(page.locator("#plans-section input:visible, #plans-section button:visible")).toHaveCount(0);
+  await expect(page.locator("#analysis-availability")).toHaveText("AI analysis is temporarily unavailable. You can keep reading.");
+  await expect(page.locator("#credit-remaining")).toHaveText("349.98");
+  await page.context().setExtraHTTPHeaders({"X-Fixture-Analysis": "month-used"});
+  await page.getByRole("button", {name: "Refresh usage"}).click();
+  await expect(page.locator("#analysis-availability")).toHaveText("You have reached your monthly AI usage limit. You can keep reading.");
   await page.context().setExtraHTTPHeaders({});
   await page.getByRole("link", {name: "Back to the reader"}).click();
   await expect(page.locator("#public-account")).toBeVisible();
@@ -288,7 +296,18 @@ try {
     const statuses = await profile.evaluate(paths => Promise.all(paths.map(async path => (await fetch(path)).status)), retiredPaths);
     assert.deepEqual(statuses, retiredPaths.map(() => 404));
   }
+  await page.locator("#draft-title").fill("My visit-only story");
+  await page.locator("#draft-story").fill("The morning light reached the library.");
+  await page.locator("#open-draft").click();
+  await expect(page.locator("#story-title")).toHaveText("My visit-only story");
   await page.locator("#public-account").click();
+  const plansLink = page.locator("#public-billing-link");
+  await expect(plansLink).toHaveAttribute("target", "_blank");
+  const [billingTab] = await Promise.all([page.waitForEvent("popup"), plansLink.click()]);
+  await expect(billingTab.locator("#credit-remaining")).toHaveText("349.98");
+  await expect(billingTab.locator("#analysis-availability")).toBeHidden();
+  await billingTab.close();
+  await expect(page.locator("#story-title")).toHaveText("My visit-only story");
   await page.locator("#public-show-change-password").click();
   await page.locator("#public-current-password").fill(password);
   await page.locator("#public-new-password").fill(nextPassword);
