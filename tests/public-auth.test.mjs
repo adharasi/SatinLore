@@ -7,7 +7,7 @@ import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { createPrivateAppWorker } from "../deploy/cloudflare/worker.mjs";
 
-import { publicReaderConfiguration } from "../deploy/cloudflare/public-auth.mjs";
+import { publicReaderConfiguration, REGISTRATION_TERMS_VERSION } from "../deploy/cloudflare/public-auth.mjs";
 import { sendReaderCode } from "../deploy/cloudflare/reader-auth-email.mjs";
 
 const origin = "https://app.satinlore.com";
@@ -89,6 +89,14 @@ test("password registration, verification, login and recovery run on SQLite with
     export { ReaderAccount, PrivateFeedback, SceneAnalysisBudget } from "./deploy/cloudflare/worker.mjs";
     export class PublicReaderAuth extends Auth {
       async fetch(request) {
+        if (new URL(request.url).pathname === '/test/terms') {
+          const { subject, challenge, removePending, removeRecord } = await request.json();
+          if (removePending) this.sql.exec("DELETE FROM challenge_terms WHERE id = ?", challenge);
+          if (removeRecord) this.sql.exec("DELETE FROM registration_terms WHERE subject = ?", subject);
+          const record = subject && this.sql.exec("SELECT version, accepted_at FROM registration_terms WHERE subject = ?", subject).toArray()[0];
+          const pending = challenge && this.sql.exec("SELECT p.issued, t.version FROM password_challenges p JOIN challenge_terms t ON t.id=p.id WHERE p.id=?", challenge).toArray()[0];
+          return Response.json({record: record ?? null, pending: pending ?? null});
+        }
         if (new URL(request.url).pathname === '/test/clock') {
           const { challenge } = await request.json();
           if (challenge) this.sql.exec('UPDATE password_challenges SET expires = ? WHERE id = ?', Date.now() - 1, challenge);
@@ -161,10 +169,15 @@ test("password registration, verification, login and recovery run on SQLite with
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const auth = (action, body, extra) => request(`/api/auth/${action}`, { body, ...extra });
-  const send = (email, value = password, adult = true) => auth("register", { email, password: value, adult });
+  const send = (email, value = password, adult = true) => auth("register", { email, password: value, adult, acceptedTermsVersion: REGISTRATION_TERMS_VERSION });
   const verify = (challenge, code) => auth("verify", { challenge, code });
   const login = (email, value = password, remember = false) => auth("login", { email, password: value, remember });
   const reset = (challenge, code, value = changedPassword) => auth("reset", { challenge, code, password: value });
+  const terms = async body => {
+    const namespace = await mf.getDurableObjectNamespace("PUBLIC_READER_AUTH");
+    return (await namespace.get(namespace.idFromName("public-reader-auth:v1")).fetch("https://reader-auth.internal/test/terms",
+      {method: "POST", body: JSON.stringify(body)})).json();
+  };
   const resetCooldown = async challenge => {
     const namespace = await mf.getDurableObjectNamespace("PUBLIC_READER_AUTH");
     const stub = namespace.get(namespace.idFromName("public-reader-auth:v1"));
@@ -200,6 +213,9 @@ test("password registration, verification, login and recovery run on SQLite with
   assert.equal((await send("invalid..address@example.test")).status, 400);
   assert.equal((await send("founder@example.test", "short")).status, 400);
   assert.equal((await send("founder@example.test", password, false)).status, 400);
+  for (const consent of [{}, {acceptedTermsVersion: false}, {acceptedTermsVersion: "outdated"}]) {
+    assert.equal((await auth("register", {email: "founder@example.test", password, adult: true, ...consent})).status, 400);
+  }
   assert.equal(outbound.length, 0);
 
   const legacySubject = "email-v1:" + sign(Buffer.from(settings.PUBLIC_READER_OTP_KEY, "hex"),
@@ -208,6 +224,9 @@ test("password registration, verification, login and recovery run on SQLite with
   const issued = await send(" FOUNDER@EXAMPLE.TEST ");
   assert.equal(issued.status, 202, issued.status === 202 ? "" : await issued.text());
   const { challenge, expiresIn, resendAfter } = await issued.json();
+  const initialTerms = await terms({subject: legacySubject, challenge});
+  assert.equal(initialTerms.record, null);
+  assert.equal(initialTerms.pending.version, REGISTRATION_TERMS_VERSION);
   assert.match(challenge, /^[a-f0-9]{64}$/);
   assert.equal(expiresIn, 600);
   assert.equal(resendAfter, 60);
@@ -232,6 +251,9 @@ test("password registration, verification, login and recovery run on SQLite with
   assert.deepEqual(verified.map(result => result.status).sort(), [200, 401]);
   const confirmation = verified.find(result => result.ok);
   assert.deepEqual(await confirmation.json(), { verified: true });
+  const acceptedTerms = {version: REGISTRATION_TERMS_VERSION, accepted_at: initialTerms.pending.issued};
+  assert.ok(Number.isSafeInteger(acceptedTerms.accepted_at));
+  assert.deepEqual(await terms({subject: legacySubject, challenge}), {record: acceptedTerms, pending: null});
   assert.equal(confirmation.headers.get("Set-Cookie"), null);
   assert.deepEqual(await (await request("/api/access")).json(), guest);
   const accepted = await login("founder@example.test", password, true);
@@ -278,6 +300,7 @@ test("password registration, verification, login and recovery run on SQLite with
   await resetCooldown();
   const duplicate = await (await send("founder@example.test", changedPassword)).json();
   assert.equal((await verify(duplicate.challenge, outbound.at(-1).code)).status, 200);
+  assert.deepEqual((await terms({subject: legacySubject})).record, acceptedTerms);
   assert.equal((await login("founder@example.test", changedPassword)).status, 401, "Signup cannot replace an existing password.");
   const otherLogin = await login("founder@example.test");
   const otherHeader = otherLogin.headers.get("Set-Cookie");
@@ -318,16 +341,22 @@ test("password registration, verification, login and recovery run on SQLite with
   assert.equal((await verify(second.challenge, secondCode)).status, 401, "Five guesses exhaust the challenge.");
 
   const third = await (await send("third@example.test")).json();
+  const thirdSubject = "email-v1:" + sign(Buffer.from(settings.PUBLIC_READER_OTP_KEY, "hex"), "satinlore:email-identity:v1:third@example.test").toString("hex");
+  const thirdTerms = (await terms({challenge: third.challenge})).pending;
   const thirdFirstCode = outbound.at(-1).code;
   await resetCooldown();
   const reissued = await auth("resend", { challenge: third.challenge, email: "third@example.test" });
   assert.equal(reissued.status, 202);
   const replacement = await reissued.json();
+  assert.deepEqual((await terms({challenge: replacement.challenge})).pending, thirdTerms);
   assert.notEqual(third.challenge, replacement.challenge);
   assert.equal((await verify(third.challenge, thirdFirstCode)).status, 401);
   assert.equal((await verify(replacement.challenge, outbound.at(-1).code)).status, 200);
+  assert.deepEqual((await terms({subject: thirdSubject})).record, {version: REGISTRATION_TERMS_VERSION, accepted_at: thirdTerms.issued});
+  await terms({subject: thirdSubject, removeRecord: true}); // Simulate a password account created before versioned acceptance.
   const thirdSession = await login("third@example.test");
   assert.equal(thirdSession.status, 200);
+  assert.equal((await terms({subject: thirdSubject})).record, null);
   const thirdCookie = thirdSession.headers.get("Set-Cookie").split(";")[0];
   const secondBrowser = await login("third@example.test", password, true);
   assert.equal(secondBrowser.status, 200);
@@ -385,8 +414,13 @@ test("password registration, verification, login and recovery run on SQLite with
   assert.deepEqual(await (await request("/api/access", { cookie: resetCookie })).json(), guest);
   assert.equal((await request("/api/account", { cookie: resetCookie })).status, 401);
   assert.equal((await login("founder@example.test", changedPassword)).status, 401, "Deletion removes the password credential.");
+  assert.equal((await terms({subject: legacySubject})).record, null);
 
   const expired = await (await send("expired@example.test")).json();
+  await terms({challenge: expired.challenge, removePending: true});
+  const expiredCode = outbound.at(-1).code;
+  assert.equal((await verify(expired.challenge, expiredCode)).status, 409, "A registration started before consent was introduced must restart.");
+  assert.equal((await auth("resend", {email: "expired@example.test", challenge: expired.challenge})).status, 409);
   await resetCooldown(expired.challenge);
   assert.equal((await verify(expired.challenge, outbound.at(-1).code)).status, 401);
   for (let attempt = 0; attempt < 8; attempt++) assert.equal((await login("limited@example.test")).status, 401);

@@ -25,7 +25,8 @@ async function browserPage(width, account = {pendingPassword: "", savedPassword:
     const request = route.request(), url = new URL(request.url());
     if (url.origin !== origin) { errors.push(`Unexpected external request to ${url.origin}`); return route.abort(); }
     const authenticated = (await request.headerValue("cookie"))?.includes("__Host-satinlore-reader=fixture");
-    const path = url.pathname;
+    const beta = url.pathname.startsWith("/beta/");
+    const path = beta ? url.pathname.slice("/beta".length) : url.pathname;
     requestedPaths.push(path);
     if (path === "/api/access") return route.fulfill({json: authenticated ? signedIn : guest});
     if (request.method() === "POST") posts.push({path, body: request.postDataJSON()});
@@ -99,9 +100,67 @@ async function browserPage(width, account = {pendingPassword: "", savedPassword:
     if (!/^(?:(?:index|signup|feedback|help)\.html|static\/[A-Za-z0-9_.\/-]+)$/.test(file) || file.includes("..")) return route.fulfill({status: 404});
     let body = await readFile(new URL("../dist/private-app/" + file, import.meta.url));
     if (file.endsWith(".html")) body = body.toString("utf8").replace("</head>", '<meta name="satinlore-public-auth" content="true"><meta name="satinlore-reader-mode" content="live"></head>');
+    if (beta && file === "signup.html") body = body.replace("<head>", '<head><meta name="satinlore-base-path" content="/beta">');
     return route.fulfill({contentType: mime[file.split(".").at(-1)], body});
   });
   return {context, page: await context.newPage(), posts, account, requestedPaths};
+}
+
+async function checkPasswordButtons() {
+  const {context, page, posts} = await browserPage(320);
+  const marker = "dummy clipboard test phrase";
+  await page.goto(origin + "/signup");
+  await expect(page.getByRole("button", {name: "Paste password"})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Generate password"})).toBeVisible();
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], {origin});
+  await page.goto(origin + "/beta/signup");
+  const field = page.locator("#public-register-form").getByLabel("Password", {exact: true});
+  const registerStatus = page.locator("#register-password-status");
+  const paste = page.getByRole("button", {name: "Paste password"});
+  await expect(field).toHaveAttribute("autocomplete", "new-password");
+  await page.evaluate(text => navigator.clipboard.writeText(text), marker);
+  await field.focus();
+  await field.press("Control+v");
+  await expect(field).toHaveValue(marker);
+  await field.fill("");
+  await paste.focus();
+  await paste.press("Enter");
+  await expect(field).toHaveValue(marker);
+  await expect(field).toBeFocused();
+  await expect(registerStatus).toHaveText("Password pasted.");
+  await page.getByRole("button", {name: "Show password"}).click();
+  await page.getByRole("button", {name: "Generate password"}).click();
+  await expect(field).toHaveAttribute("type", "password");
+  assert.ok(await field.evaluate(input => /^[a-z2-9]{5}(-[a-z2-9]{5}){4}$/u.test(input.value)));
+  assert.ok(await page.evaluate(() => document.querySelector("#public-register-password").value === document.querySelector("#public-confirm-password").value));
+  await expect(registerStatus).toContainText("Use Show to save it");
+  await page.getByRole("button", {name: "Show password"}).click();
+  await expect(field).toHaveAttribute("type", "text");
+  await field.fill(marker);
+  await expect(registerStatus).toBeEmpty();
+  assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+
+  await page.goto(origin + "/beta/login");
+  const login = page.locator("#public-login-form").getByLabel("Password", {exact: true});
+  const loginStatus = page.locator("#login-password-status");
+  await expect(login).toHaveAttribute("autocomplete", "current-password");
+  await expect(page.getByRole("button", {name: "Generate password"})).toHaveCount(0);
+  await page.evaluate(text => navigator.clipboard.writeText(text), marker);
+  await paste.click();
+  await expect(login).toHaveValue(marker);
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await paste.click();
+  await expect(loginStatus).toContainText("clipboard is empty");
+  await expect(login).toBeFocused();
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {value: {
+    readText: () => Promise.reject(new DOMException("Dummy permission denial", "NotAllowedError")),
+  }}));
+  await paste.click();
+  await expect(loginStatus).toContainText("touch and hold");
+  await expect(login).toHaveValue(marker);
+  await expect(login).toBeFocused();
+  assert.equal(posts.length, 0);
+  await context.close();
 }
 
 async function registerAndSignIn(page, {wrongFirst = false, remember = false, completeInSignup = false} = {}) {
@@ -116,7 +175,12 @@ async function registerAndSignIn(page, {wrongFirst = false, remember = false, co
   assert.equal(fits, true, "Standalone signup fits the browser viewport.");
   await signup.locator("#public-register-email").fill(email);
   await signup.locator("#public-register-password").fill(password);
+  await signup.getByLabel("Confirm password", {exact: true}).fill(password);
+  await expect(signup.getByRole("link", {name: "Terms of Service"})).toHaveAttribute("href", "https://satinlore.com/terms");
+  await expect(signup.getByRole("link", {name: "Privacy Policy", exact: true})).toHaveAttribute("href", "https://satinlore.com/privacy");
+  await expect(signup.locator("#public-terms")).not.toBeChecked();
   await signup.locator("#public-adult").check();
+  await signup.locator("#public-terms").check();
   await signup.locator("#public-register").click();
   if (wrongFirst) {
     await signup.locator("#public-code").fill("000000");
@@ -176,6 +240,7 @@ async function checkUnavailablePairing(page, requestedPaths) {
 }
 
 try {
+  await checkPasswordButtons();
   const desktop = await browserPage(1440), {page, posts} = desktop;
   await page.goto(origin);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -229,7 +294,7 @@ try {
   await page.locator("#nocturne-run").click();
   await expect(page.locator("#nocturne-status")).toContainText("Nocturne applied");
   assert.deepEqual(Object.keys(posts.find(entry => entry.path === "/api/scene-analysis").body), ["cues"]);
-  assert.deepEqual(posts.find(entry => entry.path === "/api/auth/register").body, {email, password, adult: true});
+  assert.deepEqual(posts.find(entry => entry.path === "/api/auth/register").body, {email, password, adult: true, acceptedTermsVersion: "2026-12-10"});
   assert.deepEqual(posts.filter(entry => entry.path === "/api/auth/verify").at(-1).body, {challenge, code});
   assert.deepEqual(posts.find(entry => entry.path === "/api/auth/login").body, {email, password, remember: true});
   assert.ok((await desktop.context.cookies(origin)).find(cookie => cookie.name === "__Host-satinlore-reader")?.expires > Date.now() / 1000);

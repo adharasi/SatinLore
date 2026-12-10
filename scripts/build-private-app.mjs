@@ -46,10 +46,13 @@ for (const [source, target] of entries) {
     if (!content.includes("</head>")) throw new Error("The reader document has no head element.");
     content = content.replace("</head>", `  <meta name="satinlore-hosted-access" content="true">\n  <meta name="satinlore-build" content="${revision}">\n</head>`);
     content = content.replace(/<a\b[^>]*href=["']\/device-check["'][^>]*>[\s\S]*?<\/a>/g, "");
-    // One fixed navigation link explains the optional analysis provider's data
-    // controls. It is not an external script, image, style or network permission.
-    const checked = source === "help.html" ? content.replace(
-      '<a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noopener">OpenAI’s data controls</a>', "") : content;
+    // Exempt only these trusted navigation anchors from the external-reference check.
+    let checked = content;
+    if (source === "help.html") checked = checked.replace(
+      '<a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noopener">OpenAI’s data controls</a>', "");
+    if (source === "signup.html") checked = checked
+      .replace('<a href="https://satinlore.com/terms" target="_blank" rel="noopener">Terms of Service</a>', "")
+      .replace('<a href="https://satinlore.com/privacy" target="_blank" rel="noopener">Privacy Policy</a>', "");
     if (source !== "device-bridge.html" && /device-check|device-bridge|lovense\.mjs|https?:\/\//i.test(checked)) throw new Error("The hosted document references a non-reader surface.");
     for (const [, reference] of content.matchAll(/\b(?:src|href)=["'](\/[^"']+)["']/gu)) {
       if ((!betaOnlyPaths.has(target) && betaOnlyPaths.has(reference)) || alphaSessionPaths.has(reference)) {
