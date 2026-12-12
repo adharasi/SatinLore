@@ -236,7 +236,7 @@ async function finishEmailChallenge(purpose, body, env, config, request) {
     update.welcomeEligible = account.welcomeEligible;
     // Only a successful OTP proof can exchange the optional one-use token.
     // Existing/recreated accounts are rejected atomically at credential commit.
-    if (body.campaignToken) {
+    if (account.welcomeEligible && body.campaignToken) {
       const campaign = await claimCampaign(env,request,body.campaignToken);
       if (campaign) {
         update.campaign = campaign;
@@ -509,7 +509,7 @@ export class PublicReaderAuth {
         const insertedCredential = this.sql.exec("SELECT changes() AS count").one().count === 1;
         if (!insertedCredential) return json({existingAccount: true});
         this.sql.exec("INSERT INTO registration_terms (subject, version, accepted_at) VALUES (?, ?, ?)", claim.subject, claim.version, claim.issued);
-        if(body.campaign && !this.sql.exec("SELECT 1 FROM reader_generations WHERE subject=?",claim.subject).toArray().length) {
+        if(body.welcomeEligible===true&&body.campaign && !this.sql.exec("SELECT 1 FROM reader_generations WHERE subject=?",claim.subject).toArray().length) {
           recordVerified(this.sql,{subject:claim.subject,billingSubject:body.billingSubject,claim:body.campaign,excluded:claim.campaign_qa===1||body.campaignQa===true,now});
         }
         if (body.welcomeEligible === true) {

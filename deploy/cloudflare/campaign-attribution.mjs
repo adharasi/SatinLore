@@ -10,11 +10,12 @@ export const privacyOff=request=>request.headers.get("Sec-GPC")==="1"||request.h
 export const validPlacement=value=>typeof value==="string"&&Object.hasOwn(PLACEMENTS,value);
 export function excludedCampaignAccount(env,subject,email=""){
   return String(env.CAMPAIGN_EXCLUDED_SUBJECTS||"").split(/\s*,\s*/).includes(subject)||
+    Boolean(email && [env.FOUNDER_EMAIL,...String(env.BETA_TESTER_EMAILS||"").split(",")].some(v=>typeof v==="string"&&v.trim().toLowerCase()===email.toLowerCase()))||
     /@(?:[a-z0-9-]+\.)*satinlore\.com$/i.test(email)||/@example\.(?:com|net|org)$/i.test(email);
 }
 export function validClaim(value,now){
-  return value&&HEX.test(value.reference)&&validPlacement(value.placement)&&Number.isSafeInteger(value.createdAt)&&
-    value.createdAt<=now&&value.createdAt>now-RETURN_WINDOW;
+  return Boolean(value&&typeof value.reference==="string"&&HEX.test(value.reference)&&validPlacement(value.placement)&&Number.isSafeInteger(value.createdAt)&&
+    value.createdAt<=now&&value.createdAt>now-RETURN_WINDOW);
 }
 export async function claimCampaign(env,request,token){
   if(!campaignEnabled(env)||privacyOff(request)||typeof token!=="string"||!HEX.test(token))return null;

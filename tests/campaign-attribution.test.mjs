@@ -39,3 +39,22 @@ test("invalid/expired references, QA and zero denominators are excluded",()=>{
   assert.equal(channel.costPerFirstReadUsd,30);assert.equal(channel.costPerNetPaidUsd,null);
   assert.equal(result.placements.find(x=>x.placement==="sg01").costPerFirstReadUsd,null);
 });
+
+test("cohort dates, actual costs, no zero-denominator fiction and cross-placement dedupe",()=>{
+  const {db:database,sql}=db();
+  recordVerified(sql,{subject,billingSubject,claim,excluded:false,now});
+  recordVerified(sql,{subject:"email-v1:"+"d".repeat(64),billingSubject:"account:v1:"+"e".repeat(64),claim,excluded:false,now});
+  assert.equal(database.prepare("SELECT count(*) AS n FROM campaign_acquisition").get().n,1);
+  assert.equal(saveCampaignCost(sql,{day:"2026-12-12",placement:"ttl01n",usdCents:3000},now),true);
+  assert.equal(saveCampaignCost(sql,{day:"2026-12-12",placement:"ttl01n",usdCents:3200},now),true);
+  assert.equal(saveCampaignCost(sql,{day:"2026-12-12",placement:"unknown",usdCents:10},now),false);
+  const report=campaignRows(sql,{from:Date.UTC(2026,11,12),until:Date.UTC(2026,11,13)},now);
+  assert.equal(report.rows.length,1);
+  const data=aggregateCampaign(report.rows,report.costs,new Map());
+  assert.equal(data.channels[0].usdCents,3200);
+  assert.equal(data.channels[0].costPerVerifiedUsd,32);
+  assert.equal(data.channels[0].costPerFirstReadUsd,null);
+  assert.doesNotMatch(JSON.stringify(data),/email-v1:|account:v1:|reference|first_page/);
+  assert.equal(campaignRows(sql,{from:Date.UTC(2026,11,12),until:Date.UTC(2026,11,12)},now),null);
+  database.close();
+});
