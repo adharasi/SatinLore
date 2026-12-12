@@ -9,10 +9,11 @@ import { handleBetaRecordings } from "./beta-recordings.mjs";
 import { alphaConfigured, handleAlphaApi, verifyAlphaSession } from "./alpha-study.mjs";
 import { DECISIONS_STORY_STUDY_PATH, WHOLE_STORY_LUNA_STUDY_PATH, handleDecisionsBenchmark, handleSceneAnalysis,
   handleWholeStoryLunaStudy } from "./scene-analysis.mjs";
-import { APP_ORIGIN, handlePublicAuth, publicReaderConfiguration, clearedReaderCookie, verifyPublicReader } from "./public-auth.mjs";
+import { APP_ORIGIN, handlePublicAuth, publicReaderConfiguration, clearedReaderCookie, verifyPublicReader, campaignAuthStore } from "./public-auth.mjs";
 import { CORPUS_BATCH_STREAM_TYPE, CORPUS_STUDY_PATH, handleCorpusStudy } from "./corpus-study.mjs";
 import { LUNA_CORPUS_PATH, handleLunaCorpus } from "./luna-corpus.mjs";
 import { BILLING_API, BILLING_ADMIN_API, BILLING_POSTBACK, handleBilling, handleBillingAdmin, handleBillingPostback } from "./launch-billing.mjs";
+import { campaignEnabled, privacyOff, campaignReport, parseDay, validRange } from "./campaign-attribution.mjs";
 import { STRIPE_WEBHOOK_PATH, handleStripeWebhook } from "./stripe-billing.mjs";
 import { LAUNCH_COST_METERING_FLAG, LAUNCH_USAGE_PATH, betaSandboxAiEnabled, createLaunchUsage, handleLaunchUsage } from "./launch-usage.mjs";
 export { PrivateFeedback } from "./feedback.mjs";
@@ -106,6 +107,69 @@ function secure(response, { head = false, bridgeHash = null, origin = APP_ORIGIN
 }
 
 function json(body, status = 200) { return Response.json(body, { status }); }
+
+async function campaignBody(request, keys) {
+  if(request.headers.get("Origin")!==new URL(request.url).origin ||
+      ![null,"same-origin"].includes(request.headers.get("Sec-Fetch-Site")) ||
+      !request.headers.get("Content-Type")?.startsWith("application/json")) return null;
+  const raw=await request.text();
+  if(raw.length>256)return null;
+  try {
+    const value=JSON.parse(raw);
+    return value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===keys.length&&keys.every(k=>Object.hasOwn(value,k))?value:null;
+  } catch {return null;}
+}
+
+async function readerCampaign(request,env,config,session,reverify) {
+  if(request.method!=="POST")return json({error:"Method not allowed."},405);
+  const body=await campaignBody(request,["action"]);
+  if(!body||!["status","read","withdraw"].includes(body.action))return json({error:"Invalid campaign request."},400);
+  const subject=session.subject;
+  if(!campaignEnabled(env))return json({enabled:false});
+  try{
+    const current=await reverify();
+    if(!current||current.subject!==subject||current.billingGeneration!==session.billingGeneration)return json({error:"Sign in again."},409);
+    if(body.action==="withdraw"||privacyOff(request)){
+      const {reference}=await campaignAuthStore(config,"withdraw",{subject});
+      if(reference)try{await env.AUTH_MAILER.withdrawCampaign(reference);}catch{/* Local withdrawal already excludes this account. */}
+      return json({enabled:false});
+    }
+    const {campaign}=await campaignAuthStore(config,"status",{subject});
+    if(!campaign)return json({enabled:false});
+    const active=await env.AUTH_MAILER.activeCampaigns([campaign.reference]);
+    if(!Array.isArray(active))throw Error("Campaign consent unavailable");
+    if(!active.some(row=>row.reference===campaign.reference))return json({enabled:false});
+    if(body.action==="read"){
+      const verified=await reverify();
+      if(!verified||verified.subject!==subject||verified.billingGeneration!==session.billingGeneration)return json({error:"Sign in again."},409);
+      await campaignAuthStore(config,"read",{subject,page:request.headers.get("X-SatinLore-Reader-Page").split(".")[0]});
+    }
+    return json({enabled:true});
+  }catch{return json({error:"Campaign measurement unavailable."},503);}
+}
+
+async function founderCampaign(request,env,session,reverify) {
+  if(!campaignEnabled(env))return json({error:"Campaign measurement disabled."},404);
+  const config=publicReaderConfiguration(env);
+  if(!config)return json({error:"Campaign measurement unavailable."},503);
+  try{
+    if(request.method==="GET"){
+      const query=new URL(request.url).searchParams,now=Date.now(),day=86400000,today=Math.floor(now/day)*day;
+      if([...query.keys()].some(k=>!["from","until"].includes(k))||query.getAll("from").length>1||query.getAll("until").length>1)return json({error:"Invalid date range."},400);
+      const from=query.has("from")?parseDay(query.get("from")):today-29*day;
+      const until=query.has("until")?parseDay(query.get("until")):today+day;
+      if(!validRange(from,until,now))return json({error:"Use a UTC range of at most 90 days."},400);
+      return json(await campaignReport(env,fields=>campaignAuthStore(config,"rows",fields),from,until));
+    }
+    if(request.method!=="POST")return json({error:"Method not allowed."},405);
+    const body=await campaignBody(request,["day","placement","usdCents"]);
+    if(!body)return json({error:"Invalid cost entry."},400);
+    const current=await reverify();
+    if(!current?.isFounder||current.subject!==session.subject)return json({error:"Founder access required."},403);
+    const result=await campaignAuthStore(config,"cost",body);
+    return json(result);
+  }catch{return json({error:"Campaign report or cost entry unavailable."},503);}
+}
 
 /** Resolver injection is used by signed-token tests; the deployed export always fetches fixed-team keys. */
 export async function verifyFounder(request, config, keyResolver) {
@@ -430,14 +494,15 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
       const probe = read && url.pathname === "/api/access";
       const exporting = publicAuth && read && url.pathname === "/api/account/data";
       const feedbackRoute = FEEDBACK_METHODS.has(url.pathname);
+      const campaignRoute = url.pathname === "/api/account/campaign";
       const billingRead = !env.BETA_PREVIEW_PREFIX && PUBLIC_ACCOUNT_BILLING_READS.get(url.pathname);
       const billingRoute = billingRead || url.pathname.startsWith(`${BILLING_API}/`);
       // Existing billing clients may omit the marker. Reject any supplied stale marker.
       const checkBillingPage = billingRoute && request.headers.has("X-SatinLore-Reader-Page");
-      if (publicAuth && (probe || feedbackRoute || checkBillingPage || ACCOUNT_ROUTES.includes(url.pathname))) {
+      if (publicAuth && (probe || feedbackRoute || campaignRoute || checkBillingPage || ACCOUNT_ROUTES.includes(url.pathname))) {
         const pageId = request.headers.get("X-SatinLore-Reader-Page");
         const source = request.headers.get("Sec-Fetch-Site");
-        if (session && (exporting || feedbackRoute || request.method === "POST") && (!pageId ||
+        if (session && (exporting || feedbackRoute || campaignRoute || request.method === "POST") && (!pageId ||
             (source && source !== "same-origin") || (request.headers.has("Origin") && request.headers.get("Origin") !== url.origin))) {
           if (feedbackRoute) return finish(json({error: "Reload the support page to manage your feedback."}, 403));
           return finish(json({error: exporting ? "Download your data from Settings in the reader." :
@@ -449,16 +514,25 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
             return finish(json({error: "A different account is signed in."}, 409));
           }
         }
-        if (probe) return finish(json({ authenticated: Boolean(session), expiresAt: session?.expiresAt ?? null }));
+        if (probe) {
+          if(session&&campaignEnabled(env)&&privacyOff(request)){
+            try{const {reference}=await campaignAuthStore(config,"withdraw",{subject:session.subject});
+              if(reference)await env.AUTH_MAILER.withdrawCampaign(reference);
+            }catch{/* Never block sign-in for optional measurement. */}
+          }
+          return finish(json({ authenticated: Boolean(session), expiresAt: session?.expiresAt ?? null }));
+        }
       }
       if (publicAuth && !session) return finish(json({ error: "Sign in to SatinLore to continue." }, 401));
       if (!session) return finish(json({ error: "Founder access required." }, 403));
       if (billingAdmin) {
         if (!session.isFounder) return finish(json({error: "Founder access required."}, 403));
+        if(url.pathname===`${BILLING_ADMIN_API}/campaign`)return finish(await founderCampaign(request,env,session,reverify));
         const asset = LAUNCH_ADMIN_DOCUMENTS.get(url.pathname);
         if (asset) return read ? serveAsset(request, env, asset, {origin: config.origin}) : finish(json({error: "Not found."}, 404));
         return finish(await handleBillingAdmin(request, env, session, reverify));
       }
+      if(publicAuth&&campaignRoute)return finish(await readerCampaign(request,env,config,session,reverify));
       if (publicAuth && url.pathname === LAUNCH_USAGE_PATH) {
         return finish(await handleLaunchUsage(request, env, {config, session}));
       }

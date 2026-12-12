@@ -99,6 +99,7 @@ export function mountSignupPage({document, window, request = (action, body) => r
   }
   function render() {
     for (const [name, [form]] of Object.entries(forms)) form.hidden = view !== name;
+    if(campaignChoice)campaignChoice.hidden=!campaignToken||!["register","verify"].includes(view);
     const signInLink = node("signup-sign-in");
     const newAccount = view === "login" || view === "forgot" || view === "reset";
     node("signup-account-prompt").textContent = newAccount ? "New to SatinLore?" : "Already have an account?";
@@ -202,7 +203,9 @@ export function mountSignupPage({document, window, request = (action, body) => r
       report("Please agree to the Terms and Conditions.", true); terms.focus(); return;
     }
     return perform("Sending your verification code…", async () => {
-      const value = await request("register", {email: address, password: registrationPassword.value, adult: true, acceptedTermsVersion: terms.value});
+      const measurement=Boolean(campaignToken&&campaignOptIn?.checked&&!privateSignal());
+      const value = await request("register", {email: address, password: registrationPassword.value, adult: true, acceptedTermsVersion: terms.value,...(measurement?{campaignMeasurement:true}:{})});
+      if(!measurement)campaignToken=null;
       useChallenge(value, address, "verify");
     });
   });

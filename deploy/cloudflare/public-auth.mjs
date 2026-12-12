@@ -1,5 +1,5 @@
 import { scrypt } from "node:crypto";
-import { campaignEnabled, claimCampaign, excludedCampaignAccount, initCampaign, recordVerified, readCampaign, recordIntentionalRead, removeCampaign, campaignRows, saveCampaignCost } from "./campaign-attribution.mjs";
+import { campaignEnabled, privacyOff, claimCampaign, excludedCampaignAccount, initCampaign, recordVerified, readCampaign, recordIntentionalRead, removeCampaign, campaignRows, saveCampaignCost } from "./campaign-attribution.mjs";
 import { accountJson, prepareEmailAccount, billingIdentity } from "./accounts.mjs";
 import { sendReaderCode } from "./reader-auth-email.mjs";
 
@@ -167,7 +167,7 @@ async function startEmailChallenge(action, body, request, config, emailFetcher, 
   if (action === "register" && body?.acceptedTermsVersion !== REGISTRATION_TERMS_VERSION) {
     return json({ error: "Open the current signup page and agree to the Terms and Conditions." }, 400);
   }
-  const email = exact(body, ...(action === "register" ? ["email", "password", "adult", "acceptedTermsVersion"] : action === "resend" ? ["challenge", "email"] : ["email"]))
+  const email = (exact(body, ...(action === "register" ? ["email", "password", "adult", "acceptedTermsVersion"] : action === "resend" ? ["challenge", "email"] : ["email"])) || (action==="register"&&body?.campaignMeasurement===true&&exact(body,"email","password","adult","acceptedTermsVersion","campaignMeasurement")))
     ? emailAddress(body.email) : null;
   if (!email) return json({ error: "Enter a valid email address." }, 400);
   if (action === "register" && body.adult !== true) return json({ error: "Confirm that you are 18 or older." }, 400);
@@ -181,7 +181,7 @@ async function startEmailChallenge(action, body, request, config, emailFetcher, 
   ]);
   const reserved = await authStore(config, "password/start", { ...identity, challenge, codeHash,
     purpose: action === "register" ? "verify" : action === "forgot" ? "reset" : "resend",
-    ...(action === "register" ? { acceptedTermsVersion: body.acceptedTermsVersion, campaignQa: campaignEnabled(env) && excludedCampaignAccount(env,identity.subject,email) } : {}),
+    ...(action === "register" ? { acceptedTermsVersion: body.acceptedTermsVersion, campaignQa: body.campaignMeasurement===true&&!privacyOff(request)&&campaignEnabled(env) && excludedCampaignAccount(env,identity.subject,email) } : {}),
     ...(action === "resend" ? { previous: body.challenge } : {}),
   });
   if (reserved.status === 401) return invalidCode();

@@ -30,6 +30,7 @@
       <h1 id="public-account-heading"><span id="signup-heading-lead">Create your </span><em id="signup-heading-accent">account</em></h1>
       <p id="public-account-intro" class="signup-intro">Verify your email for 100 free credits.</p>
       <p id="public-account-status" class="signup-status" role="status"></p>
+      <label class="signup-check" id="campaign-choice" hidden><input id="campaign-opt-in" type="checkbox"> Allow optional campaign measurement of my signup, first story open, seven-day return and eligible payment. No story or device details are collected. Change this in reader Settings. <a href="https://satinlore.com/privacy" target="_blank" rel="noopener">Privacy notice</a></label>
       <form id="public-register-form" method="post">
         <label for="public-register-email">Email address</label>
         <input id="public-register-email" name="email" placeholder="you@example.com" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
@@ -46,7 +47,6 @@
           <input id="public-terms" name="acceptedTermsVersion" value="2026-12-10" type="checkbox" aria-labelledby="public-terms-label" required>
           <span id="public-terms-label"><label for="public-terms">I agree to the</label> <a href="https://satinlore.com/terms" target="_blank" rel="noopener">Terms and Conditions</a>.</span>
         </div>
-        <label id="campaign-choice" hidden><input id="campaign-opt-in" type="checkbox"> Allow optional campaign measurement of my signup, first story open, seven-day return and eligible payment. No story or device details are collected. Change this in reader Settings. <a href="https://satinlore.com/privacy" target="_blank" rel="noopener">Privacy notice</a></label>
         <button id="public-register" type="submit" class="primary signup-primary">Create account</button>
       </form>
       <form id="public-code-form" method="post" hidden>
