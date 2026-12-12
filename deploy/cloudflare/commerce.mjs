@@ -716,6 +716,26 @@ export class SatinLoreCommerce {
     return json({orders, transactions, truncated: recent.length > RECONCILIATION_LIMIT});
   }
 
+  campaignConversions(value) {
+    shape(value,["accounts"]);
+    check(Array.isArray(value.accounts)&&value.accounts.length<=24);
+    const conversions=[];
+    for(const account of value.accounts){
+      shape(account,["subject","verifiedAt"]);
+      check(matches(account.subject,SUBJECT)&&timestamp(account.verifiedAt));
+      // First actual, settled initial order only. Test Stripe has its own
+      // namespace. Later cancellation does not erase an earned payment;
+      // full refund/chargeback does. No renewal counts as new acquisition.
+      const row=this.row(`SELECT amount,refunded_amount,status,renewal_state,plan_kind
+        FROM commerce_orders WHERE subject=? AND settled_at>=? AND amount>0 AND review_reason IS NULL
+        AND status IN ('paid','partially-refunded','refunded','charged-back')
+        ORDER BY settled_at,id LIMIT 1`,account.subject,account.verifiedAt);
+      if(row)conversions.push({subject:account.subject,netPaid:row.amount>row.refunded_amount&&row.status!=="charged-back"&&row.status!=="refunded",
+        reversed:row.refunded_amount>0||row.status==="charged-back",cancelled:row.plan_kind==="monthly"&&row.renewal_state!=="active"});
+    }
+    return json({conversions});
+  }
+
   dispatch(action, fields, now) {
     switch (action) {
       case "quoteCheckout": return this.quoteCheckout(fields, now);
@@ -734,6 +754,7 @@ export class SatinLoreCommerce {
       case "savePromotion": return this.savePromotion(fields, now);
       case "saveAffiliate": return this.saveAffiliate(fields);
       case "listCommerceRecords": return this.listCommerceRecords(fields, now);
+      case "campaignConversions": return this.campaignConversions(fields);
       case "reconcilePayments": return this.reconcilePayments(fields, now);
       default: throw new CommerceError("invalid_commerce_request");
     }

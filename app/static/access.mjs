@@ -15,7 +15,7 @@ export function appPath(path, document = globalThis.document) {
 // A different tab can switch accounts between a session check and a save.
 // Keep the document marker on the reader's own account requests only.
 const accountPaths = new Set(["/api/account", "/api/account/library", "/api/account/delete", "/api/presets", "/api/presets/delete",
-  "/api/feedback", "/api/my-data", "/api/my-data/delete"]);
+  "/api/feedback", "/api/my-data", "/api/my-data/delete", "/api/account/campaign"]);
 export function appFetch(path, options) {
   const page = accountPaths.has(path) && globalThis.document?.querySelector?.('meta[name="satinlore-reader-page"]')?.content;
   if (!page) return fetch(appPath(path), options);

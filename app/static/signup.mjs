@@ -69,6 +69,15 @@ export function mountSignupPage({document, window, request = (action, body) => r
   };
   const actions = ["public-register", "public-verify-code", "public-change-email", "public-login", "public-show-forgot",
     "public-forgot", "public-forgot-back", "public-reset", "public-reset-back"].map(node);
+  // The website supplies a short-lived opaque fragment, never an affiliate ref.
+  // Keep it only in memory; strip it from the address immediately.
+  const fragment = new URLSearchParams((window.location.hash || "").slice(1));
+  const candidate = fragment.getAll("campaign").length===1 ? fragment.get("campaign") : null;
+  const campaignChoice=node("campaign-choice"), campaignOptIn=node("campaign-opt-in");
+  const privateSignal=()=>window.navigator?.globalPrivacyControl===true||window.navigator?.doNotTrack==="1";
+  let campaignToken=/^[a-f0-9]{64}$/.test(candidate||"")&&!privateSignal()&&!appBasePath(document)?candidate:null;
+  if(campaignChoice)campaignChoice.hidden=!campaignToken;
+  if(fragment.has("campaign")){try{window.history?.replaceState(null,"",window.location.pathname+window.location.search);}catch{/* Do not persist or log token. */}}
   const search = window.location.search;
   const continuation = accountContinuation(search);
   const next = new URLSearchParams(search).get("next");
@@ -213,7 +222,9 @@ export function mountSignupPage({document, window, request = (action, body) => r
   submit("verify", () => {
     if (!challenge || !validCode(code.value)) return;
     return perform("Checking your code…", async () => {
-      const result = await request("verify", {challenge, code: code.value});
+      const result = await request("verify", {challenge, code: code.value, ...(campaignToken && campaignOptIn?.checked && !privateSignal() ? {campaignToken} : {})});
+      campaignToken=null;
+      if(campaignChoice)campaignChoice.hidden=true;
       if (result?.verified !== true) throw Error();
       email.value = challengeEmail; registrationEmail.value = "";
       clearChallenge();

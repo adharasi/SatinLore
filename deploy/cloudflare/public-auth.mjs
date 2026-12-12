@@ -1,5 +1,6 @@
 import { scrypt } from "node:crypto";
-import { accountJson, prepareEmailAccount } from "./accounts.mjs";
+import { campaignEnabled, claimCampaign, excludedCampaignAccount, initCampaign, recordVerified, readCampaign, recordIntentionalRead, removeCampaign, campaignRows, saveCampaignCost } from "./campaign-attribution.mjs";
+import { accountJson, prepareEmailAccount, billingIdentity } from "./accounts.mjs";
 import { sendReaderCode } from "./reader-auth-email.mjs";
 
 export const APP_ORIGIN = "https://app.satinlore.com";
@@ -162,7 +163,7 @@ async function requestIdentity(config, request, email) {
   return { subject: "email-v1:" + emailKey, client };
 }
 
-async function startEmailChallenge(action, body, request, config, emailFetcher, ctx) {
+async function startEmailChallenge(action, body, request, config, emailFetcher, ctx, env) {
   if (action === "register" && body?.acceptedTermsVersion !== REGISTRATION_TERMS_VERSION) {
     return json({ error: "Open the current signup page and agree to the Terms and Conditions." }, 400);
   }
@@ -180,7 +181,7 @@ async function startEmailChallenge(action, body, request, config, emailFetcher, 
   ]);
   const reserved = await authStore(config, "password/start", { ...identity, challenge, codeHash,
     purpose: action === "register" ? "verify" : action === "forgot" ? "reset" : "resend",
-    ...(action === "register" ? { acceptedTermsVersion: body.acceptedTermsVersion } : {}),
+    ...(action === "register" ? { acceptedTermsVersion: body.acceptedTermsVersion, campaignQa: campaignEnabled(env) && excludedCampaignAccount(env,identity.subject,email) } : {}),
     ...(action === "resend" ? { previous: body.challenge } : {}),
   });
   if (reserved.status === 401) return invalidCode();
@@ -208,9 +209,9 @@ async function startEmailChallenge(action, body, request, config, emailFetcher, 
   return json({ challenge, expiresIn: CODE_LIFETIME / 1000, resendAfter: RESEND_DELAY / 1000 }, 202);
 }
 
-async function finishEmailChallenge(purpose, body, env, config) {
+async function finishEmailChallenge(purpose, body, env, config, request) {
   const reset = purpose === "reset";
-  if (!exact(body, ...(reset ? ["challenge", "code", "password"] : ["challenge", "code"])) ||
+  if (!(exact(body, ...(reset ? ["challenge", "code", "password"] : ["challenge", "code"])) || (!reset && exact(body,"challenge","code","campaignToken"))) ||
       typeof body.challenge !== "string" || !HEX.test(body.challenge) || typeof body.code !== "string" || !OTP.test(body.code)) {
     return json({ error: "Enter the six-digit code from your email." }, 400);
   }
@@ -233,6 +234,16 @@ async function finishEmailChallenge(purpose, body, env, config) {
       return unavailable();
     }
     update.welcomeEligible = account.welcomeEligible;
+    // Only a successful OTP proof can exchange the optional one-use token.
+    // Existing/recreated accounts are rejected atomically at credential commit.
+    if (body.campaignToken) {
+      const campaign = await claimCampaign(env,request,body.campaignToken);
+      if (campaign) {
+        update.campaign = campaign;
+        update.billingSubject = await billingIdentity(config,{subject,authMode:"email"});
+        update.campaignQa = excludedCampaignAccount(env,subject);
+      }
+    }
   }
   const committed = await authStore(config, `password/${reset ? "reset" : "register"}`, update);
   if (committed.status === 401) return invalidCode();
@@ -312,7 +323,7 @@ export async function handlePublicAuth(request, env, config, emailFetcher, ctx) 
   catch { return json({ error: "Check the sign-in form and try again." }, 400); }
   try {
     if (action === "request") return json({ error: "Use your email and password to sign in. Reload the reader to get the latest sign-in form." }, 410);
-    if (["register", "resend", "forgot"].includes(action)) return await startEmailChallenge(action, body, request, config, emailFetcher, ctx);
+    if (["register", "resend", "forgot"].includes(action)) return await startEmailChallenge(action, body, request, config, emailFetcher, ctx, env);
     if (action === "login") return await loginWithPassword(body, request, config);
     if (action === "change-password") return await changePassword(body, request, config);
     if (action === "logout-all") return await logoutEverywhere(body, request, config);
@@ -322,7 +333,7 @@ export async function handlePublicAuth(request, env, config, emailFetcher, ctx) 
       if (token && !(await authStore(config, "logout", { tokenHash: await digest(token) })).ok) return unavailable();
       return json({ authenticated: false, expiresAt: null }, 200, { "Set-Cookie": readerCookie(config) });
     }
-    return await finishEmailChallenge(action, body, env, config);
+    return await finishEmailChallenge(action, body, env, config, request);
   } catch {
     return unavailable();
   }
@@ -357,17 +368,19 @@ export class PublicReaderAuth {
     this.sql.exec("CREATE INDEX IF NOT EXISTS session_subject ON sessions(subject, expires)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS reader_generations (subject TEXT PRIMARY KEY, generation TEXT NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS quota (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)");
+    initCampaign(this.sql);
   }
   clean(now) {
     this.sql.exec("DELETE FROM challenges WHERE expires <= ?", now);
     this.sql.exec("DELETE FROM password_challenges WHERE expires <= ?", now);
     this.sql.exec("DELETE FROM sessions WHERE expires <= ?", now);
     this.sql.exec("DELETE FROM quota WHERE expires <= ?", now);
+    this.sql.exec("DELETE FROM campaign_acquisition WHERE expires<=?",now);
   }
   async schedule() {
     const next = this.sql.exec(`SELECT MIN(expires) AS next FROM (
       SELECT MIN(expires) AS expires FROM challenges UNION ALL SELECT MIN(expires) FROM password_challenges UNION ALL
-      SELECT MIN(expires) FROM sessions UNION ALL SELECT MIN(expires) FROM quota
+      SELECT MIN(expires) FROM sessions UNION ALL SELECT MIN(expires) FROM quota UNION ALL SELECT MIN(expires) FROM campaign_acquisition
     )`).one().next;
     if (next === null) return;
     const alarm = await this.storage.getAlarm();
@@ -424,7 +437,7 @@ export class PublicReaderAuth {
     if (!HEX.test(body.challenge) || !SUBJECT.test(body.subject) || !HEX.test(body.client) || !HEX.test(body.codeHash) ||
         !["verify", "reset", "resend"].includes(body.purpose)) return json({}, 400);
     return this.storage.transactionSync(() => {
-      const previous = body.purpose === "resend" && this.sql.exec(`SELECT purpose, issued, salt, password_hash, t.version FROM password_challenges p
+      const previous = body.purpose === "resend" && this.sql.exec(`SELECT purpose, issued, salt, password_hash, t.version, EXISTS(SELECT 1 FROM campaign_qa_challenges q WHERE q.challenge=p.id) AS campaign_qa FROM password_challenges p
         LEFT JOIN challenge_terms t ON t.id = p.id WHERE p.id = ? AND subject = ? AND expires > ? AND claimed = 0`, body.previous, body.subject, now).toArray()[0];
       if (body.purpose === "resend" && (!previous || (previous.purpose === "verify" && !previous.salt))) return json({}, 401);
       if (previous?.purpose === "verify" && previous.version !== REGISTRATION_TERMS_VERSION) return json({}, 409);
@@ -440,6 +453,7 @@ export class PublicReaderAuth {
       now + CODE_LIFETIME, previous?.salt ?? null, previous?.password_hash ?? null);
       if (purpose === "verify") this.sql.exec("INSERT INTO challenge_terms (id, version) VALUES (?, ?)",
         body.challenge, previous ? previous.version : body.acceptedTermsVersion);
+      if(purpose==="verify" && (previous?.campaign_qa===1 || body.campaignQa===true)) this.sql.exec("INSERT OR IGNORE INTO campaign_qa_challenges VALUES(?)",body.challenge);
       return json({ purpose, send: purpose === "verify" || Boolean(this.credential(body.subject)) }, 201);
     });
   }
@@ -476,7 +490,7 @@ export class PublicReaderAuth {
   async commitPassword(body, purpose, now) {
     const reset = purpose === "reset";
     if (!HEX.test(body.challenge) || (reset && !HEX.test(body.proof))) return json({}, 400);
-    const claim = this.sql.exec(`SELECT subject, salt, password_hash, issued, t.version FROM password_challenges p
+    const claim = this.sql.exec(`SELECT subject, salt, password_hash, issued, t.version, EXISTS(SELECT 1 FROM campaign_qa_challenges q WHERE q.challenge=p.id) AS campaign_qa FROM password_challenges p
       LEFT JOIN challenge_terms t ON t.id = p.id WHERE p.id = ? AND purpose = ? AND expires > ? AND claimed = 1`, body.challenge, purpose, now).toArray()[0];
     if (!claim) return json({}, 401);
     if (!reset && claim.version !== REGISTRATION_TERMS_VERSION) return json({}, 409);
@@ -495,6 +509,9 @@ export class PublicReaderAuth {
         const insertedCredential = this.sql.exec("SELECT changes() AS count").one().count === 1;
         if (!insertedCredential) return json({existingAccount: true});
         this.sql.exec("INSERT INTO registration_terms (subject, version, accepted_at) VALUES (?, ?, ?)", claim.subject, claim.version, claim.issued);
+        if(body.campaign && !this.sql.exec("SELECT 1 FROM reader_generations WHERE subject=?",claim.subject).toArray().length) {
+          recordVerified(this.sql,{subject:claim.subject,billingSubject:body.billingSubject,claim:body.campaign,excluded:claim.campaign_qa===1||body.campaignQa===true,now});
+        }
         if (body.welcomeEligible === true) {
           this.sql.exec("INSERT OR IGNORE INTO verified_welcome_grants(subject,awarded_at) VALUES(?,?)", claim.subject, now);
         }
@@ -554,6 +571,13 @@ export class PublicReaderAuth {
       const body = await request.json();
       let response;
       if (url.pathname === "/password/start") response = this.start(body, now);
+      else if (url.pathname === "/campaign/status" && SUBJECT.test(body.subject)) return json({campaign:readCampaign(this.sql,body.subject,now)});
+      else if (url.pathname === "/campaign/read" && SUBJECT.test(body.subject)) {
+        recordIntentionalRead(this.sql,body.subject,body.page,now);return json({});
+      } else if (url.pathname === "/campaign/withdraw" && SUBJECT.test(body.subject)) return json({reference:removeCampaign(this.sql,body.subject)});
+      else if (url.pathname === "/campaign/rows") {
+        const data=campaignRows(this.sql,body,now);return data?json(data):json({},400);
+      } else if (url.pathname === "/campaign/cost") return json({},saveCampaignCost(this.sql,body,now)?200:400);
       else if (url.pathname === "/password/stage") return await this.stage(body, now);
       else if (url.pathname === "/password/check") return this.check(body, now);
       else if (url.pathname === "/password/register") return await this.commitPassword(body, "verify", now);
@@ -591,6 +615,7 @@ export class PublicReaderAuth {
           this.sql.exec("DELETE FROM challenges WHERE subject = ?", body.subject);
           this.sql.exec("DELETE FROM password_challenges WHERE subject = ?", body.subject);
           this.sql.exec("UPDATE verified_welcome_grants SET revoked_at=? WHERE subject=? AND revoked_at IS NULL", now, body.subject);
+          removeCampaign(this.sql,body.subject);
           this.sql.exec("DELETE FROM password_credentials WHERE subject = ?", body.subject);
           this.sql.exec("DELETE FROM sessions WHERE subject = ?", body.subject);
           return json({});
@@ -602,4 +627,11 @@ export class PublicReaderAuth {
       return json({}, 503);
     }
   }
+}
+
+// Only called by the worker after public-session or founder authorization.
+export async function campaignAuthStore(config,action,fields) {
+  const response=await authStore(config,"campaign/"+action,fields);
+  if(!response.ok)throw Error("Campaign storage unavailable");
+  return response.json();
 }
