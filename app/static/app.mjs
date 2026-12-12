@@ -50,6 +50,40 @@ let simulatorView = null;
 let setupFlow = null;
 let accountClient = null, accountWorkspace = null, betaRecorder = null;
 let publicAccount = null, publicSignedIn = false;
+let campaignEpoch=0, campaignReady=Promise.resolve(false), campaignOff=false;
+const campaignPrivacyOff=()=>navigator.globalPrivacyControl===true||navigator.doNotTrack==="1";
+const campaignContext=()=>publicMode&&!preview&&window.location?.hostname==="app.satinlore.com";
+async function campaignRequest(action){
+  const response=await appFetch("/api/account/campaign",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action})});
+  if(!response.ok)throw Error("Campaign measurement unavailable");
+  return response.json();
+}
+function syncCampaign(signedIn){
+  const epoch=++campaignEpoch;
+  campaignOff=false;
+  const panel=$("campaign-settings");
+  if(panel)panel.hidden=!signedIn||!campaignContext();
+  campaignReady=Promise.resolve(false);
+  if(!signedIn||!campaignContext())return;
+  campaignReady=campaignRequest(campaignPrivacyOff()?"withdraw":"status").then(result=>{
+    if(epoch!==campaignEpoch||campaignOff)return false;
+    text("campaign-status",result.enabled?"Campaign measurement is on.":"Campaign measurement is off.");
+    return result.enabled===true;
+  }).catch(()=>false);
+}
+async function intentionalCampaignRead(story){
+  if(!campaignContext()||!publicSignedIn||campaignOff||story.controlled||story.betaId||!story.model.paragraphs.length)return;
+  const epoch=campaignEpoch;
+  if(campaignPrivacyOff()){try{await campaignRequest("withdraw");}catch{}return;}
+  if(!await campaignReady||epoch!==campaignEpoch||campaignOff)return;
+  try{const result=await campaignRequest("read");if(epoch===campaignEpoch&&!result.enabled)campaignOff=true;}catch{/* Optional measurement must not interrupt reading. */}
+}
+$("campaign-withdraw")?.addEventListener("click",async()=>{
+  campaignOff=true;
+  const epoch=campaignEpoch;
+  try{await campaignRequest("withdraw");if(epoch===campaignEpoch)text("campaign-status","Campaign measurement is off.");}
+  catch{if(epoch===campaignEpoch)text("campaign-status","Could not confirm withdrawal. Please try again.");}
+});
 let patternChoices = {peakPattern: DEFAULT_EXPERIENCE.peakPattern, edgePattern: "auto", edging: DEFAULT_EXPERIENCE.edging};
 let savingPatternChoice = false;
 let recordedDevice = "", recordedStory = "", recordedStep = "", feelChannelSignature = "", feelEditingChannel = null, combinationSignature = "";
@@ -412,7 +446,7 @@ function renderLibrary() {
     meta.className = "story-meta";
     meta.textContent = `${story.accountOwner ? "Saved to account" : story.saved ? "Saved here" : "Not saved"} · ${story.position + 1} / ${story.model.paragraphs.length}`;
     button.append(title);
-    button.addEventListener("click", () => selectStory(story.id));
+    button.addEventListener("click", () => selectStory(story.id, {intentional: true}));
     if (focused?.storyId === story.id) nextFocus = button;
     if (story.id !== activeId) {
       if (story.favorite) {
@@ -473,7 +507,7 @@ function renderLibrary() {
   if (tabSignature !== nextTabs) {
     tabSignature = nextTabs;
     renderStoryTabs($("story-tabs"), stories, {activeId, disabled: libraryMutation,
-      onSelect: id => selectStory(id, {focusReader: true})});
+      onSelect: id => selectStory(id, {focusReader: true, intentional: true})});
   }
   text("library-status", libraryLoading ? "Opening your local library…" : libraryError || (stories.length ?
     (publicMode ? "Save to your account to read on other devices. Unsaved stories disappear if you reload." :
@@ -1159,9 +1193,10 @@ async function analyse(story, {force = false} = {}) {
     if (story === currentStory() && story.model.analysisStatus === "pending" && !story.analysisPromise && !story.deleting) void analyse(story);
   }
 }
-function selectStory(id, {focusReader = isNarrow()} = {}) {
+function selectStory(id, {focusReader = isNarrow(), intentional = false} = {}) {
   const story = stories.find(value => value.id === id);
   if (!story || story.deleting || libraryMutation) return;
+  if(intentional)void intentionalCampaignRead(story);
   draftReturnStoryId = null;
   draftInUse = false;
   if (setupFlow?.snapshot().phase === "reading") setupFlow.cancel();
@@ -1431,7 +1466,7 @@ async function prepareText(read) {
     stories.push(story);
     closeDialog("new-story-dialog", {restore: false});
     $("source").value = ""; $("story-title-input").value = "";
-    selectStory(story.id, {focusReader: true});
+    selectStory(story.id, {focusReader: true, intentional: true});
     show("Your story is open. Read now; suggestions are prepared quietly on this page.");
   } catch (error) {
     if (operation !== importEpoch) return;
@@ -1458,12 +1493,12 @@ function openDraft() {
   window.scrollTo({top: 0, behavior: "instant"});
 }
 
-function addPreparedStory(record, {folderId = null} = {}) {
+function addPreparedStory(record, {folderId = null, intentional = false} = {}) {
   if (stories.filter(story => !story.accountOwner).length >= 20) throw new Error("This browser library holds up to 20 stories. Remove one before adding another.");
   const title = record.title?.trim() || "Untitled story";
   if (title.length > 120) throw new Error("Choose a title up to 120 characters.");
   const story = makeStory({...record, title, folderId});
-  stories.push(story); selectStory(story.id, {focusReader: true});
+  stories.push(story); selectStory(story.id, {focusReader: true, intentional});
   return story;
 }
 
@@ -1577,7 +1612,7 @@ async function openDraftText() {
   cancelImport(); pause("Opening your story.");
   try {
     addPreparedStory({title: $("draft-title").value, text: preparePlainStoryText(source)},
-      {folderId: folders.some(folder => folder.id === folderFilter) ? folderFilter : null});
+      {folderId: folders.some(folder => folder.id === folderFilter) ? folderFilter : null, intentional: true});
     $("draft-story").value = ""; $("draft-title").value = ""; text("draft-status", "");
     show(latest.connected ? "Story opened for this visit. Choose Start when you’re ready." :
       "Story opened for this visit. Connect your toy when you’re ready.");
@@ -1617,7 +1652,7 @@ async function importStoryUrl() {
   try {
     const record = await webImporter.read(plan.url);
     if (!record || operation !== importEpoch || document.hidden || libraryMutation) return;
-    addPreparedStory(record, {folderId: folders.some(folder => folder.id === folderFilter) ? folderFilter : null});
+    addPreparedStory(record, {folderId: folders.some(folder => folder.id === folderFilter) ? folderFilter : null, intentional: true});
     show(`${record.scope === "current chapter" ? "Chapter" : "Story"} imported. You can read now.`);
     $("story-url").value = "";
     clearLinkResult();
@@ -1780,7 +1815,7 @@ function exportStories(records, filename, status = "library-transfer-status") {
 }
 $("new-story").addEventListener("click", openDraft);
 $("empty-workspace").addEventListener("focusin", () => { draftInUse = true; });
-$("draft-return").addEventListener("click", () => selectStory(draftReturnStoryId, {focusReader: true}));
+$("draft-return").addEventListener("click", () => selectStory(draftReturnStoryId, {focusReader: true, intentional: true}));
 $("empty-new-story").addEventListener("click", openNewStory);
 $("open-draft")?.addEventListener("click", () => void openDraftText());
 $("draft-story")?.addEventListener("keydown", event => { if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); void openDraftText(); } });
@@ -2495,6 +2530,7 @@ async function refreshPublicCreditBalance() {
 function updatePublicSession(signedIn) {
   if (publicSignedIn === signedIn) return;
   publicSignedIn = signedIn;
+  syncCampaign(signedIn);
   updateAccountDownload?.(signedIn);
   if (!signedIn || $("public-account-dialog")?.open) void refreshPublicCreditBalance();
   publicAccount?.update(signedIn);
