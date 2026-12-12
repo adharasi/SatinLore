@@ -19,7 +19,7 @@ const password = "long synthetic reader password";
 const stripeSecret = "sk_test_123456FixtureBeta";
 const webhookSecret = "whsec_123456FixtureBeta";
 const modelSecret = "sk-proj-synthetic_beta_credential_for_tests";
-const stripeCheckoutUrl = "https://checkout.stripe.com/c/pay/cs_test_Subscription#fixture";
+const stripeCheckoutUrl = "https://checkout.stripe.com/g/pay/cs_test_Subscription#fixture";
 const cues = [{ id: 2, phase: "peak", rhythm: "dynamic", previous: "sustain", next: "recover", movementCount: 2, shape: "accented" }];
 const labels = [{ id: 2, label: "accents" }];
 
@@ -69,6 +69,15 @@ test("mounted beta isolates password accounts and supports a sandbox subscriptio
     async function providers(request) {
       assert.equal(request.headers.get("Cookie"), null);
       assert.equal(request.headers.get("Cf-Access-Jwt-Assertion"), null);
+      if (request.url === "https://api.stripe.com/v1/invoice_payments?invoice=in_SandboxMonth&status=paid&limit=2") {
+        assert.equal(bindings.JOURNEY_BETA, true);
+        assert.equal(request.method, "GET");
+        assert.equal(request.headers.get("Authorization"), "Bearer " + stripeSecret);
+        assert.equal(request.headers.get("Stripe-Version"), STRIPE_API_VERSION);
+        return Response.json({ object: "list", has_more: false, data: [{ object: "invoice_payment", status: "paid",
+          livemode: false, invoice: "in_SandboxMonth", currency: "usd", amount_paid: 999,
+          payment: { type: "payment_intent", payment_intent: "pi_SandboxMonth" } }] });
+      }
       assert.equal(request.method, "POST");
       switch (request.url) {
         case "https://email.eu-north-1.amazonaws.com/v2/email/outbound-emails": {
@@ -92,7 +101,7 @@ test("mounted beta isolates password accounts and supports a sandbox subscriptio
           assert.equal(form.get("success_url"), `${origin}/beta/billing?order=${order}`);
           assert.equal(form.get("cancel_url"), `${origin}/beta/billing?order=${order}&cancelled=1`);
           stripeCalls.push(order);
-          return Response.json({ object: "checkout.session", mode: "subscription", client_reference_id: order,
+          return Response.json({ object: "checkout.session", id: "cs_test_Subscription", mode: "subscription", client_reference_id: order,
             amount_total: 999, currency: "usd", livemode: false, url: stripeCheckoutUrl });
         }
         case "https://api.openai.com/v1/responses": {
@@ -240,9 +249,10 @@ test("mounted beta isolates password accounts and supports a sandbox subscriptio
   const metadata = { satinlore_reader: "v1", satinlore_checkout: order };
   const invoice = { id: "evt_SandboxMonth", object: "event", api_version: STRIPE_API_VERSION, livemode: false, created: start,
     type: "invoice.payment_succeeded", data: { object: { object: "invoice", id: "in_SandboxMonth", billing_reason: "subscription_create",
-      status: "paid", paid: true, paid_out_of_band: false, collection_method: "charge_automatically", amount_paid: 999, currency: "usd",
-      subscription: "sub_SandboxMonth", payment_intent: "pi_SandboxMonth", subscription_details: { metadata },
-      lines: { has_more: false, data: [{ type: "subscription", proration: false, amount: 999, currency: "usd",
+      status: "paid", collection_method: "charge_automatically", amount_paid: 999, currency: "usd",
+      parent: { type: "subscription_details", subscription_details: { subscription: "sub_SandboxMonth", metadata } },
+      lines: { has_more: false, data: [{ amount: 999, currency: "usd", parent: { type: "subscription_item_details",
+        subscription_item_details: { subscription: "sub_SandboxMonth", proration: false } },
         period: { start, end: start + 30 * 86400 } }] } } } };
   const webhook = (event, signed = true) => {
     const digest = createHmac("sha256", webhookSecret).update(start + "." + JSON.stringify(event)).digest("hex");
