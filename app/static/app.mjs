@@ -52,7 +52,7 @@ let accountClient = null, accountWorkspace = null, betaRecorder = null;
 let publicAccount = null, publicSignedIn = false;
 let campaignEpoch=0, campaignReady=Promise.resolve(false), campaignOff=false;
 const campaignPrivacyOff=()=>navigator.globalPrivacyControl===true||navigator.doNotTrack==="1";
-const campaignContext=()=>publicMode&&!preview&&window.location.hostname==="app.satinlore.com";
+const campaignContext=()=>publicMode&&!preview&&window.location?.hostname==="app.satinlore.com";
 async function campaignRequest(action){
   const response=await appFetch("/api/account/campaign",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action})});
   if(!response.ok)throw Error("Campaign measurement unavailable");
