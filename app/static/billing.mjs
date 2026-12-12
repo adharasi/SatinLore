@@ -12,13 +12,15 @@ const checkPrice = node("check-price");
 const checkout = node("checkout");
 const quoteStatus = node("quote-status");
 const refresh = node("refresh-usage");
+const resumeCheckout = node("resume-checkout");
 const cancel = node("show-cancel-subscription");
 const confirmCancel = node("cancel-subscription");
 const backCancel = node("back-cancel-subscription");
 const cancelPanel = node("subscription-cancel");
 const subscriptionMessage = node("subscription-message");
 
-const billingReadApi = appBasePath() ? "/api/billing" : "/api/account/billing";
+const preview = appBasePath() === "/beta";
+const billingReadApi = preview ? "/api/billing" : "/api/account/billing";
 const url = new URL(window.location.href);
 const referral = url.searchParams.get("ref")?.toUpperCase() ?? "";
 const ref = /^[A-Z0-9][A-Z0-9_-]{1,31}$/u.test(referral) ? referral : "";
@@ -31,10 +33,13 @@ let purchasesOpen = false;
 let approved = null, sequence = 0, checking = false, subscription = null, signedIn = false;
 
 async function api(path, body) {
+  const headers = {};
+  if (readerPage) headers["X-SatinLore-Reader-Page"] = readerPage;
+  if (body) headers["Content-Type"] = "application/json";
   const response = await appFetch(path, {
-    ...(readerPage && path === "/api/access" ? {headers: {"X-SatinLore-Reader-Page": readerPage}} : {}),
+    headers,
     credentials: "same-origin", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15000),
-    ...(body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {}),
+    ...(body ? {method: "POST", body: JSON.stringify(body)} : {}),
   });
   const value = await response.json();
   if (!response.ok) {
@@ -154,7 +159,7 @@ async function plans() {
   checkPrice.hidden = checkout.hidden = !purchasesOpen;
   node("billing-payment-terms").hidden = !purchasesOpen;
   node("plans-legend").textContent = purchasesOpen ? "Choose a plan or credit pack" : "Plans and credit packs";
-  node("checkout-note").textContent = !purchasesOpen ? "Purchases are not open yet." : state.provider === "stripe" ? "Stripe handles checkout. Credits appear after your payment is confirmed." :
+  node("checkout-note").textContent = !purchasesOpen ? "Purchases are not open yet." : state.provider === "stripe" ? "Stripe may offer a local currency at checkout. Credits appear after payment is confirmed." :
     "Credits appear after your payment is confirmed.";
   const groups = {monthly: ["monthly-plans", "monthly-options"], "one-time": ["top-up-plans", "top-up-options"]};
   const preference = selectedPlan()?.id;
@@ -193,7 +198,8 @@ async function readOrder() {
       refunded: "This payment was refunded.",
       "charged-back": "This payment was reversed.",
       "partially-refunded": "This payment was partly refunded.",
-      pending: "Waiting for payment confirmation. Refresh usage to check again.",
+      pending: url.searchParams.get("cancelled") === "1" ? "You left checkout. Payment hasn’t been confirmed." :
+        "Waiting for payment confirmation. Refresh usage to check again.",
     };
     result.textContent = descriptions[saved.status] ?? "This order is closed. Contact support if you were charged.";
   } catch {
@@ -203,6 +209,7 @@ async function readOrder() {
 
 function renderSubscription(value) {
   const priorId = subscription?.id;
+  if (priorId !== value?.id || subscription?.canResumeCheckout !== value?.canResumeCheckout) subscriptionMessage.textContent = "";
   subscription = value;
   const state = node("subscription-status"), details = node("subscription-details");
   const paidThrough = displayDate(value?.paidThrough);
@@ -212,7 +219,7 @@ function renderSubscription(value) {
     pending: "Waiting for payment confirmation",
     "past-due": "Renewal not yet confirmed",
     canceled: "Renewal canceled",
-    cancelled: "Renewal canceled",
+    cancelled: paidThrough ? "Renewal canceled" : "Checkout closed",
     expired: "Ended",
     refunded: "Payment refunded",
     "charged-back": "Payment reversed",
@@ -242,16 +249,19 @@ function providerUrl(value, purpose) {
   const target = typeof value === "string" && value.length <= 4096 ? URL.parse(value) : null;
   if (target && !target.username && !target.password) {
     // Stripe Checkout includes an opaque session fragment in the hosted URL.
-    if (purpose === "checkout" && target.origin === "https://checkout.stripe.com" &&
-        /^\/c\/pay\/cs_(?:test|live)_[A-Za-z0-9_]+$/.test(target.pathname) && !target.search) return target.href;
+    if ((purpose === "checkout" || purpose === "resume") && target.origin === "https://checkout.stripe.com" && !target.search) {
+      const mode = /^\/[cg]\/pay\/cs_(test|live)_[A-Za-z0-9_]+$/.exec(target.pathname)?.[1];
+      if (mode === (preview ? "test" : "live")) return target.href;
+    }
     if (purpose === "cancellation" && target.origin === "https://billing.stripe.com" && !target.hash) {
-      const secret = target.searchParams.get("secret");
-      if (target.pathname === "/p/session" && target.searchParams.size === 1 && /^[A-Za-z0-9_-]+$/.test(secret ?? "")) return target.href;
-      if (/^\/p\/session\/[A-Za-z0-9_-]+$/.test(target.pathname) && !target.search) return target.href;
+      if (target.pathname === "/p/session" || target.pathname === "/p/session/flow") {
+        const secret = target.searchParams.get("secret");
+        if (target.searchParams.size === 1 && /^[A-Za-z0-9_-]+$/.test(secret ?? "")) return target.href;
+      } else if (/^\/p\/session\/[A-Za-z0-9_-]+$/.test(target.pathname) && !target.search) return target.href;
     }
     // Existing staged Verotel records can still open their own hosted pages.
     const legacyPath = purpose === "checkout" ? "/startorder" : "/cancel-subscription";
-    if (target.origin === "https://secure.verotel.com" && target.pathname === legacyPath && !target.hash) return target.href;
+    if (purpose !== "resume" && target.origin === "https://secure.verotel.com" && target.pathname === legacyPath && !target.hash) return target.href;
   }
   throw new Error("The payment page could not be opened. Please try again.");
 }
@@ -298,17 +308,40 @@ form.addEventListener("submit", async event => {
 });
 
 checkout.addEventListener("click", async () => {
-  if (!purchasesOpen || !approved) return;
+  if (!purchasesOpen || !approved || checkout.disabled || privateView.hidden) return;
   const request = approved;
+  const account = checkVersion;
   checkout.disabled = true;
   try {
     const outcome = await api("/api/billing/checkout", request);
-    if (approved === request) window.location.assign(providerUrl(outcome.checkoutUrl, "checkout"));
+    if (approved === request && account === checkVersion) window.location.assign(providerUrl(outcome.checkoutUrl, "checkout"));
   } catch (error) {
     if (approved !== request) return;
     checkout.disabled = false;
     quoteStatus.textContent = error.message;
   }
+});
+
+function canResume() {
+  return purchasesOpen && subscription?.provider === "stripe" && subscription.status === "pending" &&
+    subscription.canResumeCheckout === true && Boolean(subscription.id);
+}
+
+resumeCheckout.addEventListener("click", async () => {
+  if (resumeCheckout.hidden || resumeCheckout.disabled || privateView.hidden || !canResume()) return;
+  const id = subscription.id;
+  const account = checkVersion;
+  const current = () => account === checkVersion && subscription?.id === id && !resumeCheckout.hidden && canResume();
+  resumeCheckout.disabled = true;
+  subscriptionMessage.textContent = "Opening your checkout…";
+  try {
+    const {checkoutUrl} = await api("/api/billing/resume-checkout", {id});
+    if (current()) return window.location.assign(providerUrl(checkoutUrl, "resume"));
+  } catch (error) {
+    if (current() && (error.status === 404 || error.status === 409)) await refreshAccount();
+    if (current()) subscriptionMessage.textContent = error.message;
+  }
+  if (account === checkVersion) resumeCheckout.disabled = false;
 });
 
 cancel.addEventListener("click", () => {
@@ -323,19 +356,26 @@ backCancel.addEventListener("click", () => {
   cancel.focus();
 });
 confirmCancel.addEventListener("click", async () => {
-  if (subscription?.renews !== true) return;
+  if (subscription?.renews !== true || confirmCancel.disabled || privateView.hidden) return;
+  const account = checkVersion;
+  const id = subscription.id;
   confirmCancel.disabled = backCancel.disabled = true;
   subscriptionMessage.textContent = "";
   try {
-    const {cancelUrl} = await api("/api/billing/cancel-subscription", {id: subscription.id, confirm: true});
-    window.location.assign(providerUrl(cancelUrl, "cancellation"));
+    const {cancelUrl} = await api("/api/billing/cancel-subscription", {id, confirm: true});
+    if (account === checkVersion && subscription?.id === id && subscription.renews) {
+      return window.location.assign(providerUrl(cancelUrl, "cancellation"));
+    }
   } catch (error) {
-    subscriptionMessage.textContent = error.message;
-    confirmCancel.disabled = backCancel.disabled = false;
+    if (account === checkVersion && subscription?.id === id) subscriptionMessage.textContent = error.message;
   }
+  if (account === checkVersion) confirmCancel.disabled = backCancel.disabled = false;
 });
 
 function accountStatus([usageResult, subscriptionResult, , plansResult]) {
+  // Both requests must agree before we offer to reopen an existing payment.
+  resumeCheckout.hidden = plansResult.status !== "fulfilled" || subscriptionResult.status !== "fulfilled" || !canResume();
+  if (!resumeCheckout.hidden) node("subscription-status").textContent = "Monthly checkout started";
   const messages = [];
   if (usageResult.status === "rejected") messages.push("Usage could not be loaded. Try again shortly.");
   if (subscriptionResult.status === "rejected") messages.push("Subscription status could not be loaded.");
@@ -355,6 +395,9 @@ let checkVersion = 0;
 function concealAccount() {
   ++checkVersion;
   privateView.hidden = true;
+  invalidate();
+  resumeCheckout.disabled = confirmCancel.disabled = backCancel.disabled = false;
+  subscriptionMessage.textContent = "";
 }
 
 async function recheckAccount() {
@@ -386,7 +429,6 @@ window.addEventListener("storage", event => {
 window.addEventListener("pagehide", concealAccount);
 window.addEventListener("pageshow", event => {
   if (!event.persisted) return;
-  confirmCancel.disabled = backCancel.disabled = false;
   void recheckAccount();
 });
 document.addEventListener("visibilitychange", () => {

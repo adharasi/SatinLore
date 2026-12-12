@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { closeReaderBilling } from "./account-closure.mjs";
 import { PRIVATE_ASSET_PATHS, PRIVATE_DOCUMENT_ROUTES, BETA_ONLY_ASSET_PATHS, ALPHA_STATIC_PATHS, ALPHA_SESSION_ASSET_PATHS } from "./assets.mjs";
 import { feedbackJson, normalizeFeedback, normalizeFeedbackReview, FeedbackError, FEEDBACK_INBOX_NAME } from "./feedback.mjs";
 import { storyImportJson, importPublicStory, StoryImportError } from "./story-import.mjs";
@@ -208,7 +209,8 @@ function readerSignIn(url, { signup = false, billing = false } = {}) {
 // Bound to one document and the verified email subject. It grants no access and
 // lets a tab holding private drafts distinguish reauthentication from a switch.
 async function readerPageId(session, nonce = crypto.randomUUID()) {
-  const data = new TextEncoder().encode(`reader-page:v1:${nonce}:${session.subject}`);
+  const account = session.billingGeneration ? `${session.subject}:${session.billingGeneration}` : session.subject;
+  const data = new TextEncoder().encode(`reader-page:v1:${nonce}:${account}`);
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
   return `${nonce}.${btoa(String.fromCharCode(...hash))}`;
 }
@@ -424,11 +426,15 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
           readerPage: head ? null : await readerPageId(session)});
       }
       // The cookie can change in a sibling tab after the last access check.
-      // Bind writes, feedback and exports to the account that opened this document.
+      // Bind writes, feedback, billing and exports to the account that opened this document.
       const probe = read && url.pathname === "/api/access";
       const exporting = publicAuth && read && url.pathname === "/api/account/data";
       const feedbackRoute = FEEDBACK_METHODS.has(url.pathname);
-      if (publicAuth && (probe || feedbackRoute || ACCOUNT_ROUTES.includes(url.pathname))) {
+      const billingRead = !env.BETA_PREVIEW_PREFIX && PUBLIC_ACCOUNT_BILLING_READS.get(url.pathname);
+      const billingRoute = billingRead || url.pathname.startsWith(`${BILLING_API}/`);
+      // Existing billing clients may omit the marker. Reject any supplied stale marker.
+      const checkBillingPage = billingRoute && request.headers.has("X-SatinLore-Reader-Page");
+      if (publicAuth && (probe || feedbackRoute || checkBillingPage || ACCOUNT_ROUTES.includes(url.pathname))) {
         const pageId = request.headers.get("X-SatinLore-Reader-Page");
         const source = request.headers.get("Sec-Fetch-Site");
         if (session && (exporting || feedbackRoute || request.method === "POST") && (!pageId ||
@@ -437,7 +443,7 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
           return finish(json({error: exporting ? "Download your data from Settings in the reader." :
             "Reload the reader before changing your account."}, 403));
         }
-        if (session && pageId) {
+        if (session && (pageId || checkBillingPage)) {
           const nonce = pageId.split(".")[0];
           if (!/^[a-f0-9-]{36}$/.test(nonce) || pageId !== await readerPageId(session, nonce)) {
             return finish(json({error: "A different account is signed in."}, 409));
@@ -456,8 +462,7 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
       if (publicAuth && url.pathname === LAUNCH_USAGE_PATH) {
         return finish(await handleLaunchUsage(request, env, {config, session}));
       }
-      const billingRead = !env.BETA_PREVIEW_PREFIX && PUBLIC_ACCOUNT_BILLING_READS.get(url.pathname);
-      if (publicAuth && (billingRead || url.pathname.startsWith(`${BILLING_API}/`))) {
+      if (publicAuth && billingRoute) {
         let billingRequest = request;
         if (billingRead) {
           if (request.method !== "GET") {
@@ -487,7 +492,22 @@ export function createPrivateAppWorker({ keyResolver, storyFetcher, storyParser,
         return finish(await handleFeedbackAdmin(request, env, url, config, session));
       }
       // These services select identity only from the verified session context.
-      const accountResponse = await handleAccount(request, env, { config, session });
+      // Pausing sales does not end existing subscriptions. Check the ledger even when
+      // the checkout or webhook flags are off, including during provider changes.
+      const beforeDelete = publicAuth && (env.COMMERCE || env.LAUNCH_PAYMENT_PROVIDER === "stripe") ? async () => {
+        const current = await reverify();
+        if (!current || current.subject !== session.subject || current.billingGeneration !== session.billingGeneration) {
+          return json({error: "Sign in again to finish deleting your account."}, 401);
+        }
+        // A production rollback to test mode must not hide a live subscription.
+        // Check the main ledger without forwarding test credentials to any live order.
+        if (env.LAUNCH_PAYMENT_PROVIDER === "stripe" && env.STRIPE_MODE === "test" && !env.BETA_PREVIEW_PREFIX) {
+          const blocked = await closeReaderBilling({COMMERCE: env.COMMERCE}, config, current, billingFetcher);
+          if (blocked) return blocked;
+        }
+        return closeReaderBilling(env, config, current, billingFetcher);
+      } : null;
+      const accountResponse = await handleAccount(request, env, { config, session, beforeDelete });
       if (accountResponse) {
         if (exporting && accountResponse.ok) {
           const current = await reverify();

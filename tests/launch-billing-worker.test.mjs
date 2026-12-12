@@ -5,7 +5,7 @@ import test from "node:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { BILLING_ADMIN_API, BILLING_API, BILLING_POSTBACK, flexPaySignature } from "../deploy/cloudflare/launch-billing.mjs";
 import { LAUNCH_USAGE_PATH } from "../deploy/cloudflare/launch-usage.mjs";
-import { stripeCancelUrl, stripeConfigured, STRIPE_API_VERSION, STRIPE_WEBHOOK_PATH } from "../deploy/cloudflare/stripe-billing.mjs";
+import { stripeCancelUrl, stripeCheckout, stripeConfigured, STRIPE_WEBHOOK_PATH } from "../deploy/cloudflare/stripe-billing.mjs";
 import { createPrivateAppWorker, LaunchUsage, PublicReaderAuth, ReaderAccount, SatinLoreCommerce } from "../deploy/cloudflare/worker.mjs";
 
 const origin = "https://app.satinlore.com";
@@ -621,12 +621,34 @@ test("Stripe configuration refuses live billing in the beta preview", () => {
   assert.equal(stripeConfigured(stripeLiveFlags), true);
 });
 
+test("Stripe checkout preserves the hosted session URL and binds it to the returned session and mode", async () => {
+  const order = {id: randomUUID(), currency: "USD", amountMinor: 499, expiresAt: Date.now() + 3_600_000};
+  const session = {id: "cs_test_Hosted", object: "checkout.session", mode: "payment", client_reference_id: order.id,
+    currency: "usd", amount_total: 499, livemode: false};
+  const open = (url, changes = {}) => stripeCheckout(order, {kind: "one-time", name: "Starter"}, stripeFlags,
+    async () => Response.json({...session, url, ...changes}));
+  for (const route of ["c", "g"]) {
+    const url = `https://checkout.stripe.com/${route}/pay/cs_test_Hosted#fixture%2Fdetails`;
+    assert.equal(await open(url), url);
+  }
+  const hosted = "https://checkout.stripe.com/g/pay/cs_test_Hosted";
+  for (const url of [hosted.replace("https:", "http:"), hosted.replace(".com/", ".com.invalid/"),
+    hosted.replace("checkout.", "user@checkout."), hosted.replace("/g/", "/x/"), hosted + "/extra", hosted + "?next=fixture",
+    hosted.replace("Hosted", "Other")]) {
+    await assert.rejects(open(url), /Unexpected Stripe destination/u);
+  }
+  for (const changes of [{id: null}, {mode: "subscription"}, {client_reference_id: randomUUID()}]) {
+    await assert.rejects(open(hosted, changes), /does not match confirmed pricing/u);
+  }
+  await assert.rejects(open(hosted.replace("cs_test", "cs_live"), {id: "cs_live_Hosted"}), /does not match confirmed pricing/u);
+});
+
 test("Stripe returns from beta subscription cancellation to beta billing", async () => {
   const id = randomUUID();
   const providerSaleId = "sub_BetaPortal";
-  const portal = "https://billing.stripe.com/p/session?secret=test_Beta";
+  const portal = "https://billing.stripe.com/p/session/flow?secret=test_Beta";
   const env = {...stripeFlags, BETA_PREVIEW_PREFIX: "/beta", STRIPE_PORTAL_CONFIGURATION_ID: "bpc_BetaPortal"};
-  const result = await stripeCancelUrl({id, providerSaleId}, env, async (url, init) => {
+  const open = destination => stripeCancelUrl({id, providerSaleId}, env, async (url, init) => {
     if (url === `https://api.stripe.com/v1/subscriptions/${providerSaleId}`) {
       return Response.json({object: "subscription", id: providerSaleId, customer: "cus_BetaPortal", metadata: stripeMetadata(id),
         status: "active", cancel_at_period_end: false, livemode: false});
@@ -635,9 +657,13 @@ test("Stripe returns from beta subscription cancellation to beta billing", async
     assert.equal(init.body.get("return_url"), `${origin}/beta/billing`);
     assert.equal(init.body.get("flow_data[after_completion][redirect][return_url]"), `${origin}/beta/billing`);
     assert.equal(init.body.get("configuration"), "bpc_BetaPortal");
-    return Response.json({object: "billing_portal.session", customer: "cus_BetaPortal", livemode: false, url: portal});
+    return Response.json({object: "billing_portal.session", customer: "cus_BetaPortal", livemode: false, url: destination});
   });
-  assert.equal(result, portal);
+  assert.equal(await open(portal), portal);
+  for (const invalid of [portal + "&extra=x", portal + "#fragment", portal.replace("?secret=test_Beta", ""),
+    portal.replace("billing.stripe.com", "billing.stripe.com.invalid")]) {
+    await assert.rejects(open(invalid), /Unexpected Stripe destination/u);
+  }
   await assert.rejects(stripeCancelUrl({id, providerSaleId}, env, async (url, init) => {
     assert.equal(url, `https://api.stripe.com/v1/subscriptions/${providerSaleId}`);
     assert.equal(init.redirect, "manual");
@@ -646,7 +672,7 @@ test("Stripe returns from beta subscription cancellation to beta billing", async
 });
 
 function stripeEvent(type, value, changes = {}) {
-  return {id: "evt_" + randomUUID().replaceAll("-", ""), object: "event", api_version: STRIPE_API_VERSION,
+  return {id: "evt_" + randomUUID().replaceAll("-", ""), object: "event", api_version: "2026-11-18.endive",
     livemode: false, created: Math.floor(Date.now() / 1000), type, data: {object: value}, ...changes};
 }
 
@@ -657,10 +683,13 @@ function signedStripe(event, timestamp = Math.floor(Date.now() / 1000)) {
 
 test("Stripe sandbox quote opens given exact signed-in price, and only a signed matching payment grants isolated test credits", async t => {
   const calls = [];
+  let issuedAmount = 499;
   const {request, owner, other} = fixture(t, {billingFetcher: async (url, init) => {
     assert.equal(url, "https://api.stripe.com/v1/checkout/sessions");
     assert.equal(init.headers.Authorization, "Bearer " + stripeFlags.STRIPE_SECRET_KEY);
-    assert.equal(init.headers["Stripe-Version"], STRIPE_API_VERSION);
+    assert.equal(init.headers["Stripe-Version"], "2026-11-18.endive");
+    assert.equal(init.body.get("allowed_payment_method_types[0]"), "card");
+    assert.equal(init.body.has("payment_method_types[0]"), false);
     assert.equal(init.redirect, "manual");
     assert.ok(Number(init.body.get("expires_at")) > Math.floor(Date.now() / 1000) + 1800);
     assert.equal(init.body.get("line_items[0][price_data][unit_amount]"), "499");
@@ -671,7 +700,8 @@ test("Stripe sandbox quote opens given exact signed-in price, and only a signed 
     assert.equal(init.body.get("cancel_url"), `${origin}/billing?order=${id}&cancelled=1`);
     assert.equal(init.headers["Idempotency-Key"], "satinlore-checkout-" + id);
     calls.push(id);
-    return Response.json({object: "checkout.session", mode: "payment", client_reference_id: id, amount_total: 499, currency: "usd",
+    return Response.json({object: "checkout.session", id: "cs_test_Fixture", mode: "payment", client_reference_id: id, amount_total: issuedAmount, currency: "usd",
+      adaptive_pricing: {enabled: true},
       livemode: false, url: "https://checkout.stripe.com/c/pay/cs_test_Fixture#stripe-fragment"});
   }});
   const use = (path, options = {}) => request(path, {...options, flags: {...stripeFlags, ...options.flags}});
@@ -687,13 +717,21 @@ test("Stripe sandbox quote opens given exact signed-in price, and only a signed 
   await json(use(BILLING_API + "/order?id=" + purchase.checkout.id, {cookie: other}), 404);
   assert.equal((await json(use(LAUNCH_USAGE_PATH, {cookie: owner}))).credits.purchased, 0);
 
+  issuedAmount = 498;
+  await json(use(BILLING_API + "/checkout", {cookie: owner, body: checkoutForm()}), 503);
+  issuedAmount = 499;
+
   const payment = stripeEvent("payment_intent.succeeded", {object: "payment_intent", status: "succeeded", id: "pi_SandboxTopup",
-    currency: "usd", amount: 499, amount_received: 499, metadata: stripeMetadata(purchase.checkout.id)});
+    currency: "usd", amount: 499, amount_received: 499, metadata: stripeMetadata(purchase.checkout.id),
+    presentment_details: {presentment_currency: "gbp", presentment_amount: 395}});
   assert.equal((await notice(payment, {headers: {}})).status, 400);
   assert.equal((await notice(payment, {headers: signedStripe(payment, payment.created - 301)})).status, 400);
   assert.equal((await notice(payment, {host: beta})).status, 404);
   assert.equal((await notice(payment, {flags: {LAUNCH_PAYMENT_PROVIDER: "verotel"}})).status, 503);
   assert.equal((await notice(payment, {flags: stripeLiveFlags})).status, 400);
+  const inPresentmentCurrency = stripeEvent("payment_intent.succeeded", {...payment.data.object, currency: "gbp", amount: 395, amount_received: 395});
+  assert.equal((await notice(inPresentmentCurrency)).status, 409);
+  assert.equal((await json(use(LAUNCH_USAGE_PATH, {cookie: owner}))).credits.purchased, 0);
   assert.equal((await notice(payment, {flags: {LAUNCH_BILLING_ENABLED: "false"}})).status, 204);
   assert.equal((await notice({...payment, id: "evt_StripeReplay"})).status, 204);
   assert.equal((await json(use(LAUNCH_USAGE_PATH, {cookie: owner}))).credits.purchased, 1_000_000_000);
@@ -717,7 +755,7 @@ test("Stripe invoice grants the verified paid period and binds hosted cancellati
       assert.equal(init.body.get("line_items[0][price_data][recurring][interval]"), "month");
       order = init.body.get("subscription_data[metadata][satinlore_checkout]");
       assert.equal(init.body.get("subscription_data[metadata][satinlore_reader]"), "v1");
-      return Response.json({object: "checkout.session", mode: "subscription", client_reference_id: order, amount_total: 999,
+      return Response.json({object: "checkout.session", id: "cs_test_Subscription", mode: "subscription", client_reference_id: order, amount_total: 999,
         currency: "usd", livemode: false, url: "https://checkout.stripe.com/c/pay/cs_test_Subscription#stripe-fragment"});
     }
     if (path === "/v1/subscriptions/sub_SandboxMonthly") {
@@ -742,7 +780,7 @@ test("Stripe invoice grants the verified paid period and binds hosted cancellati
   const invoice = stripeEvent("invoice.payment_succeeded", {object: "invoice", id: "in_SandboxMonthOne", billing_reason: "subscription_create",
     status: "paid", paid: true, paid_out_of_band: false, collection_method: "charge_automatically", amount_paid: 999, currency: "usd",
     subscription: "sub_SandboxMonthly", payment_intent: "pi_SandboxMonthOne", subscription_details: {metadata: stripeMetadata(order)},
-    lines: {has_more: false, data: [{type: "subscription", proration: false, amount: 999, currency: "usd", period: {start, end}}]}});
+    lines: {has_more: false, data: [{type: "subscription", proration: false, amount: 999, currency: "usd", period: {start, end}}]}}, {api_version: "2024-06-20"});
   assert.equal((await notice(invoice)).status, 204);
   const usage = await json(use(LAUNCH_USAGE_PATH, {cookie: owner}));
   assert.equal(usage.subscription.granted, monthly.credits);
@@ -752,10 +790,265 @@ test("Stripe invoice grants the verified paid period and binds hosted cancellati
   assert.equal(cancel.cancelUrl, "https://billing.stripe.com/p/session?secret=test_Fixture");
   const update = stripeEvent("customer.subscription.updated", {object: "subscription"});
   update.data = {object: {object: "subscription", id: "sub_SandboxMonthly", metadata: stripeMetadata(order),
-    cancel_at_period_end: true, current_period_end: end}, previous_attributes: {cancel_at_period_end: false}};
+    cancel_at_period_end: true, items: {object: "list", has_more: false, data: [{id: "si_SandboxMonthly",
+      object: "subscription_item", subscription: "sub_SandboxMonthly", current_period_end: end}]}}, previous_attributes: {cancel_at_period_end: false}};
   assert.equal((await notice(update)).status, 204);
   const {subscription} = await json(use(BILLING_API + "/subscription", {cookie: owner}));
   assert.equal(subscription.renews, false);
   assert.equal(subscription.paidThrough, end * 1000);
   assert.equal(Object.hasOwn(subscription, "providerSaleId"), false);
+});
+
+function modernInvoiceReader(t) {
+  const id = "in_SandboxEndive", paymentId = "pi_SandboxEndive", subscription = "sub_SandboxEndive";
+  const start = Math.floor(Date.now() / 1000), end = start + 30 * 86400;
+  const details = {subscription, subscription_item: "si_SandboxEndive", proration: false};
+  const line = {object: "line_item", amount: 999, currency: "usd", period: {start, end},
+    parent: {type: "subscription_item_details", subscription_item_details: details}};
+  const invoice = {object: "invoice", id, livemode: false, billing_reason: "subscription_create",
+    status: "paid", collection_method: "charge_automatically", amount_due: 999, amount_paid: 999, amount_remaining: 0,
+    currency: "usd", lines: {object: "list", has_more: false, data: [line]}};
+  const payment = {object: "invoice_payment", id: "inpay_SandboxEndive", invoice: id, status: "paid", livemode: false,
+    amount_paid: 999, amount_requested: 999, currency: "usd", payment: {type: "payment_intent", payment_intent: paymentId}};
+  const calls = [];
+  const provider = {subscription: null};
+  const {request, owner} = fixture(t, {billingFetcher: async (rawUrl, init) => {
+    const {pathname, searchParams} = new URL(rawUrl);
+    assert.equal(init.headers["Stripe-Version"], "2026-11-18.endive");
+    if (pathname === "/v1/checkout/sessions") {
+      const order = init.body.get("subscription_data[metadata][satinlore_checkout]");
+      invoice.parent = {type: "subscription_details", subscription_details: {subscription, metadata: stripeMetadata(order)}};
+      return Response.json({object: "checkout.session", id: "cs_test_Endive", mode: "subscription", client_reference_id: order,
+        currency: "usd", amount_total: 999, livemode: false, adaptive_pricing: {enabled: true},
+        url: "https://checkout.stripe.com/c/pay/cs_test_Endive"});
+    }
+    assert.equal(init.method, "GET");
+    if (pathname === "/v1/subscriptions/" + subscription) {
+      assert.ok(provider.subscription);
+      calls.push("subscription");
+      return Response.json(provider.subscription);
+    }
+    if (pathname === "/v1/invoice_payments") {
+      assert.equal(searchParams.get("status"), "paid");
+      assert.equal(searchParams.get("limit"), "2");
+      const sourceInvoice = searchParams.get("invoice");
+      if (sourceInvoice) {
+        assert.equal(sourceInvoice, id);
+        calls.push("invoice payments");
+      } else {
+        assert.equal(searchParams.get("payment[type]"), "payment_intent");
+        const intent = searchParams.get("payment[payment_intent]");
+        if (intent === "pi_Elsewhere") return Response.json({object: "list", has_more: false, data: []});
+        assert.equal(intent, paymentId);
+        calls.push("payment invoices");
+      }
+      return Response.json({object: "list", has_more: false, data: [payment]});
+    }
+    if (pathname.startsWith("/v1/payment_intents/")) {
+      const intent = pathname.split("/").at(-1);
+      assert.ok([paymentId, "pi_Elsewhere"].includes(intent));
+      return Response.json({object: "payment_intent", id: intent, status: "succeeded", livemode: false, metadata: {},
+        currency: "usd", amount: 999, amount_received: 999, presentment_details: {presentment_currency: "gbp", presentment_amount: 790}});
+    }
+    assert.equal(pathname, "/v1/invoices/" + id);
+    calls.push("invoice");
+    return Response.json(invoice);
+  }});
+  const use = (path, options = {}) => request(path, {flags: stripeFlags, cookie: owner, ...options});
+  const deliver = event => request(STRIPE_WEBHOOK_PATH, {flags: stripeFlags, body: event, headers: signedStripe(event)});
+  const notice = (type, value) => deliver(stripeEvent(type, value));
+  const openCheckout = () => json(use(BILLING_API + "/checkout", {body: checkoutForm({}, monthly)}));
+  const grant = async () => (await json(use(LAUNCH_USAGE_PATH))).subscription;
+  return {invoice, payment, calls, notice, openCheckout, grant, deliver, use, provider};
+}
+
+test("Endive invoice uses a fully paid Stripe payment and retries without adding a second monthly grant", async t => {
+  const {invoice, payment, calls, notice, openCheckout, grant} = modernInvoiceReader(t);
+  await openCheckout();
+  payment.amount_paid = 900;
+  assert.ok((await notice("invoice.payment_succeeded", invoice)).status >= 400);
+  assert.equal((await grant()).granted, 0);
+  payment.amount_paid = 999;
+  assert.equal((await notice("invoice.payment_succeeded", invoice)).status, 204);
+  assert.ok(calls.includes("invoice payments"));
+  const paid = await grant();
+  assert.equal(paid.granted, monthly.credits);
+  assert.equal((await notice("invoice.payment_succeeded", invoice)).status, 204);
+
+  const failed = {...invoice, id: "in_SandboxEndiveRenewal", billing_reason: "subscription_cycle", status: "open",
+    amount_paid: 0, amount_remaining: 999};
+  assert.equal((await notice("invoice.payment_failed", failed)).status, 204);
+  assert.deepEqual(await grant(), paid);
+});
+
+test("Endive resolves a refund arriving before the monthly invoice and ignores an unrelated payment", async t => {
+  const {invoice, payment, calls, notice, openCheckout, grant} = modernInvoiceReader(t);
+  await openCheckout();
+  const refund = {object: "refund", id: "re_EndiveEarly", status: "succeeded", amount: 999,
+    payment_intent: payment.payment.payment_intent, currency: "usd", livemode: false};
+  assert.equal((await notice("refund.created", {...refund, id: "re_Elsewhere", payment_intent: "pi_Elsewhere"})).status, 204);
+  assert.equal((await notice("refund.created", refund)).status, 204);
+  assert.ok(calls.includes("payment invoices"));
+  assert.ok(calls.includes("invoice"));
+  assert.equal((await notice("invoice.payment_succeeded", invoice)).status, 204);
+  assert.equal((await notice("refund.updated", refund)).status, 204);
+  assert.equal((await grant()).granted, 0);
+});
+
+test("Endive portal cancellation timestamps preserve the paid period across retries, clearing and delayed updates", async t => {
+  const {invoice, notice, deliver, openCheckout, grant, use, provider} = modernInvoiceReader(t);
+  const {checkout} = await openCheckout();
+  assert.equal((await notice("invoice.payment_succeeded", invoice)).status, 204);
+
+  const readSubscription = async () => (await json(use(BILLING_API + "/subscription"))).subscription;
+  const active = await readSubscription();
+  const paid = await grant();
+  const {start, end} = invoice.lines.data[0].period;
+  assert.equal(active.renews, true);
+  assert.equal(active.paidThrough, end * 1000);
+  assert.equal(paid.granted, monthly.credits);
+
+  const id = invoice.parent.subscription_details.subscription;
+  const current = {object: "subscription", id, livemode: false, status: "active", customer: "cus_SandboxEndive",
+    metadata: stripeMetadata(checkout.id), cancel_at_period_end: false,
+    items: {object: "list", has_more: false, data: [{id: "si_SandboxEndive", object: "subscription_item",
+      subscription: id, current_period_start: start, current_period_end: end}]}};
+  const scheduledAt = Math.floor(Date.now() / 1000) - 10;
+  const scheduled = {...current, cancel_at: end, canceled_at: scheduledAt,
+    cancellation_details: {comment: null, feedback: null, reason: "cancellation_requested"}};
+  const resumed = {...current, cancel_at: null, canceled_at: null, cancellation_details: {comment: null, feedback: null, reason: null}};
+  const update = (object, previous, created) => stripeEvent("customer.subscription.updated", object,
+    {created, data: {object, previous_attributes: {cancel_at: previous, canceled_at: previous === null ? null : scheduledAt,
+      cancellation_details: {reason: previous === null ? null : "cancellation_requested"}}}});
+  const cancellation = update(scheduled, null, scheduledAt);
+  const cleared = update(resumed, end, scheduledAt + 5);
+
+  const apiCalls = [];
+  await assert.rejects(stripeCancelUrl({id: checkout.id, providerSaleId: id}, stripeFlags, async (url, init) => {
+    apiCalls.push([init.method, new URL(url).pathname]);
+    return Response.json(scheduled);
+  }), /Stripe subscription is unavailable/u);
+  assert.deepEqual(apiCalls, [["GET", "/v1/subscriptions/" + id]]);
+
+  provider.subscription = {...scheduled, metadata: stripeMetadata(randomUUID())};
+  assert.equal((await deliver(cancellation)).status, 503);
+  assert.deepEqual(await readSubscription(), active);
+  assert.deepEqual(await grant(), paid);
+
+  provider.subscription = scheduled;
+  for (const delivery of [cancellation, cancellation]) {
+    assert.equal((await deliver(delivery)).status, 204);
+    assert.deepEqual(await readSubscription(), {...active, renews: false, status: "cancelled"});
+    assert.deepEqual(await grant(), paid);
+  }
+  provider.subscription = resumed;
+  const delayedSameSecond = update(scheduled, null, cleared.created);
+  for (const delivery of [cleared, cancellation, update(scheduled, null, scheduledAt - 1), delayedSameSecond]) {
+    assert.equal((await deliver(delivery)).status, 204);
+    assert.deepEqual(await readSubscription(), active);
+    assert.deepEqual(await grant(), paid);
+  }
+});
+
+async function pendingBetaCheckout(t, selected = monthly) {
+  const commerce = sqliteNamespace(t, SatinLoreCommerce);
+  const flags = {...stripeFlags, COMMERCE: commerce, BETA_PREVIEW_PREFIX: "/beta"};
+  const sessionId = "cs_test_ResumeFixture";
+  const hosted = "https://checkout.stripe.com/g/pay/" + sessionId + "#provider-session";
+  let stripeSession, changes = {}, responseStatus = 200;
+  const calls = [];
+  const { request, owner, other } = fixture(t, { billingFetcher: async (url, init) => {
+    const path = new URL(url).pathname;
+    calls.push({method: init.method, path});
+    if (path === "/v1/checkout/sessions" && init.method === "POST") {
+      stripeSession = {object: "checkout.session", id: sessionId, url: hosted, client_reference_id: init.body.get("client_reference_id"),
+        mode: selected.kind === "monthly" ? "subscription" : "payment", status: "open", expires_at: Number(init.body.get("expires_at")),
+        livemode: false, amount_total: selected.amountMinor, currency: selected.currency.toLowerCase()};
+      return Response.json(stripeSession);
+    }
+    if (path === "/v1/checkout/sessions/" + sessionId && init.method === "GET") {
+      return Response.json({...stripeSession, ...changes}, {status: responseStatus});
+    }
+    return new Response(null, {status: 404});
+  } });
+  const betaCookie = cookie => cookie.replace("__Host-satinlore-reader=", "__Secure-satinlore-beta-reader=");
+  const use = (path, options = {}) => request(BILLING_API + "/" + path, {flags, cookie: betaCookie(owner), ...options});
+  const purchase = await json(use("checkout", {body: checkoutForm({}, selected)}));
+  const id = purchase.checkout.id;
+  return { id, hosted, sessionId, calls, use, other: betaCookie(other), ledger: commerce.get("stripe-test:launch").db,
+    resume: (options = {}) => use("resume-checkout", {body: {id}, ...options}),
+    setProvider: (overrides, status = 200) => { changes = overrides; responseStatus = status; },
+  };
+}
+
+test("beta reader resumes their pending monthly order twice through its original Stripe session", async t => {
+  const { use, resume, hosted, sessionId, other, calls } = await pendingBetaCheckout(t);
+  const {subscription} = await json(use("subscription"));
+  assert.equal(subscription.canResumeCheckout, true);
+  assert.equal(subscription.resumeSessionId, undefined);
+  assert.equal((await json(use("subscription", {cookie: other}))).subscription, null);
+  await json(resume({cookie: other}), 404);
+  await json(resume({cookie: undefined}), 401);
+  await json(resume({source: "https://outside.example.test"}), 403);
+  assert.deepEqual(calls, [{method: "POST", path: "/v1/checkout/sessions"}]);
+  for (let attempt = 0; attempt < 2; attempt++) assert.deepEqual(await json(resume()), {checkoutUrl: hosted});
+  assert.deepEqual(calls.slice(1), Array(2).fill({method: "GET", path: "/v1/checkout/sessions/" + sessionId}));
+});
+
+test("beta resume refuses an expired, completed, mismatched or unavailable Stripe session", async t => {
+  const { use, id, resume, hosted, calls, sessionId, setProvider } = await pendingBetaCheckout(t);
+  for (const changes of [{status: "complete"}, {expires_at: Math.floor(Date.now() / 1000) - 1},
+    {mode: "payment"}, {amount_total: 100}, {currency: "gbp"}, {client_reference_id: randomUUID()}, {object: "subscription"}, {id: "cs_test_Other"},
+    {url: hosted.replace("ResumeFixture", "Other")}, {url: hosted.replace("checkout.stripe.com", "checkout.stripe.com.invalid")},
+    {amount_total: 299}, {currency: "eur"}, {livemode: true}]) {
+    setProvider(changes);
+    const callsBefore = calls.length;
+    const response = await resume();
+    assert.deepEqual(calls.slice(callsBefore), [{method: "GET", path: "/v1/checkout/sessions/" + sessionId}]);
+    assert.ok([409, 503].includes(response.status), JSON.stringify(changes));
+    const body = await response.json();
+    assert.ok(body.error, JSON.stringify(changes));
+    assert.equal(body.checkoutUrl, undefined);
+    assert.equal((await json(use("order?id=" + id))).checkout.status, "pending");
+  }
+  setProvider({}, 503);
+  await json(resume(), 503);
+  assert.equal((await json(use("order?id=" + id))).checkout.status, "pending");
+  setProvider({status: "expired"});
+  await json(resume(), 409);
+  assert.equal((await json(use("order?id=" + id))).checkout.status, "cancelled");
+  assert.notEqual((await json(use("subscription"))).subscription.canResumeCheckout, true);
+  assert.equal(calls.filter(call => call.method === "POST").length, 1);
+});
+
+test("local expiration, closure or missing provider ID disables beta resume before contacting Stripe", async t => {
+  const { use, id, sessionId, resume, ledger, calls } = await pendingBetaCheckout(t);
+  const original = ledger.prepare("SELECT expires_at FROM commerce_orders WHERE id=?").get(id);
+  const expiry = ledger.prepare("UPDATE commerce_orders SET expires_at=? WHERE id=?");
+  expiry.run(Date.now() - 1, id);
+  const noResume = async () => {
+    assert.notEqual((await json(use("subscription"))).subscription.canResumeCheckout, true);
+    await json(resume(), 409);
+    assert.equal(calls.length, 1);
+  };
+  await noResume();
+  expiry.run(original.expires_at, id);
+  const stored = ledger.prepare("UPDATE commerce_checkout_closures SET session_id=? WHERE order_id=?");
+  stored.run(null, id);
+  await noResume();
+  stored.run(sessionId, id);
+  const {subject} = ledger.prepare("SELECT subject FROM commerce_orders WHERE id=?").get(id);
+  ledger.prepare("INSERT INTO commerce_account_closures(subject,started_at) VALUES(?,?)").run(subject, Date.now());
+  await noResume();
+  ledger.prepare("DELETE FROM commerce_account_closures WHERE subject=?").run(subject);
+  for (const status of ["cancelled", "paid"]) {
+    ledger.prepare("UPDATE commerce_orders SET status=? WHERE id=?").run(status, id);
+    await noResume();
+  }
+});
+
+test("a one-time Stripe order cannot be resumed through the monthly subscription endpoint", async t => {
+  const {resume, calls} = await pendingBetaCheckout(t, plan);
+  await json(resume(), 404);
+  assert.equal(calls.length, 1);
 });

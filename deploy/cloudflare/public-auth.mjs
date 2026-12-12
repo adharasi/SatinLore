@@ -130,9 +130,10 @@ export async function verifyPublicReader(request, config) {
   try {
     const response = await authStore(config, "session", { tokenHash: await digest(token) });
     if (!response.ok) return null;
-    const { subject, expiresAt, welcomeGranted } = await response.json();
+    const { subject, expiresAt, billingGeneration, welcomeGranted } = await response.json();
+    if (billingGeneration != null && !HEX.test(billingGeneration)) return null;
     if (!SUBJECT.test(subject) || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return null;
-    return { subject, expiresAt, authMode: "email", isFounder: false, ...(welcomeGranted === 1 ? {welcomeGranted: true} : {}) };
+    return { subject, expiresAt, authMode: "email", isFounder: false, ...(welcomeGranted === 1 ? {welcomeGranted: true} : {}), ...(billingGeneration ? {billingGeneration} : {}) };
   } catch {
     return null;
   }
@@ -354,6 +355,7 @@ export class PublicReaderAuth {
     this.sql.exec("CREATE TABLE IF NOT EXISTS account_deletion_receipts (subject TEXT PRIMARY KEY, revision INTEGER NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, subject TEXT NOT NULL, expires INTEGER NOT NULL)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS session_subject ON sessions(subject, expires)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS reader_generations (subject TEXT PRIMARY KEY, generation TEXT NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS quota (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)");
   }
   clean(now) {
@@ -394,8 +396,10 @@ export class PublicReaderAuth {
     return this.sql.exec("SELECT salt, digest FROM password_credentials WHERE subject = ?", subject).toArray()[0];
   }
   session(tokenHash, now) {
-    return this.sql.exec(`SELECT s.subject, s.expires AS expiresAt, (w.subject IS NOT NULL) AS welcomeGranted FROM sessions s
-      LEFT JOIN verified_welcome_grants w ON w.subject=s.subject AND w.revoked_at IS NULL WHERE s.token_hash=? AND s.expires>?`,
+    return this.sql.exec(`SELECT s.subject, s.expires AS expiresAt, g.generation AS billingGeneration,
+      (w.subject IS NOT NULL) AS welcomeGranted FROM sessions s
+      LEFT JOIN verified_welcome_grants w ON w.subject=s.subject AND w.revoked_at IS NULL
+      LEFT JOIN reader_generations g ON g.subject=s.subject WHERE s.token_hash=? AND s.expires>?`,
       tokenHash, now).toArray()[0];
   }
   passwordAttemptQuota(subject, client, now) {
@@ -580,6 +584,9 @@ export class PublicReaderAuth {
             const previous = this.sql.exec("SELECT revision FROM account_deletion_receipts WHERE subject=?", body.subject).toArray()[0];
             if (previous && previous.revision >= body.revision) return json({});
           }
+          const prior = this.sql.exec("SELECT generation FROM reader_generations WHERE subject=?", body.subject).toArray()[0];
+          if ((prior?.generation ?? null) !== (body.billingGeneration ?? null)) return json({}, 409);
+          this.sql.exec("INSERT OR REPLACE INTO reader_generations VALUES (?,?)", body.subject, randomToken());
           if (body.revision !== undefined) this.sql.exec("INSERT OR REPLACE INTO account_deletion_receipts VALUES(?,?)", body.subject, body.revision);
           this.sql.exec("DELETE FROM challenges WHERE subject = ?", body.subject);
           this.sql.exec("DELETE FROM password_challenges WHERE subject = ?", body.subject);
