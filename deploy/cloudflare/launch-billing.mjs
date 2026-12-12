@@ -1,11 +1,11 @@
-import { accountIdentity, accountJson, AccountError } from "./accounts.mjs";
-import { launchCommerceNamespace, stripeTestRealm, listCommerceRecords, quoteCheckout, readCheckout, readSubscription, reconcilePayments, reserveCheckout, reverseCheckout, saveAffiliate,
+import { billingIdentity, accountJson, AccountError } from "./accounts.mjs";
+import { launchCommerceNamespace, stripeTestRealm, cancelCheckout, listCommerceRecords, rememberCheckoutSession, quoteCheckout, readCheckout, readSubscription, reconcilePayments, reserveCheckout, reverseCheckout, saveAffiliate,
   savePromotion, settleCheckout, settleSubscription, updateSubscriptionLifecycle } from "./commerce.mjs";
 import { APP_ORIGIN } from "./public-auth.mjs";
 import { launchUsageConfigured } from "./launch-usage.mjs";
 import { analysisConfigured } from "./scene-analysis.mjs";
 import { LAUNCH_PLANS, MAX_MONTHLY_GRANT, MONTHLY_PERIOD } from "./launch-plans.mjs";
-import { stripeCancelUrl, stripeCheckout, stripeConfigured, stripeIdentifier } from "./stripe-billing.mjs";
+import { stripeCancelUrl, stripeCheckout, stripeConfigured, stripeIdentifier, stripePendingCheckout } from "./stripe-billing.mjs";
 
 export const BILLING_API = "/api/billing";
 export const BILLING_ADMIN_API = "/api/billing-admin";
@@ -35,6 +35,7 @@ const commerceMessages = new Map([
   ["payment_below_minimum", "This price is below Stripe’s card minimum. Choose a different pack or promo code."],
   ["price_changed", "The price changed. Check the price again before continuing."],
   ["quote_changed", "The price changed. Check the price again before continuing."],
+  ["account_closing", "New purchases are paused while your account is closing. Retry deletion in your account settings."],
   ["checkout_closed", "This order is closed. Check the price to create a new order."],
   ["pending_checkout_limit", "You have several pending checkouts. Complete an existing order or try later."],
   ["subscription_exists", "A subscription already exists for this account. Check its status before starting another."],
@@ -208,14 +209,15 @@ async function manageSubscription(request, env, {subject, session, reverify, bil
   const {subscription} = await response.json();
   if (!cancel) {
     if (!subscription) return json({subscription: null});
-    const {providerSaleId, provider, ...publicFields} = subscription;
-    return json({subscription: {...publicFields, ...(provider === "stripe" ? {provider} : {})}});
+    const {providerSaleId, provider, resumeSessionId, ...publicFields} = subscription;
+    const canResume = resumeSessionId && env.LAUNCH_PAYMENT_PROVIDER === "stripe" && launchBillingAvailable(env);
+    return json({subscription: {...publicFields, ...(provider === "stripe" ? {provider} : {}), ...(canResume ? {canResumeCheckout: true} : {})}});
   }
   if (subscription?.id !== id || subscription.renews !== true) {
     return json({error: "This subscription cannot be cancelled from this account."}, 404);
   }
   const renewed = await reverify();
-  if (!renewed || renewed.subject !== session.subject || renewed.expiresAt <= Date.now()) return json({error: "Sign in again to continue."}, 401);
+  if (!renewed || renewed.subject !== session.subject || renewed.billingGeneration !== session.billingGeneration || renewed.expiresAt <= Date.now()) return json({error: "Sign in again to continue."}, 401);
   if (subscription.provider === "stripe") {
     return json({cancelUrl: await stripeCancelUrl(subscription, env, billingFetcher)});
   }
@@ -226,13 +228,43 @@ async function manageSubscription(request, env, {subject, session, reverify, bil
   return json({cancelUrl: `${CANCEL_PAGE}?${new URLSearchParams(params)}`});
 }
 
+async function resumeCheckout(request, namespace, env, {subject, session, reverify, billingFetcher}) {
+  if (request.method !== "POST") return json({error: "Use the checkout controls."}, 405);
+  if (!mutable(request)) return json({error: "Use the checkout controls on SatinLore."}, 403);
+  const body = await accountJson(request, APP_ORIGIN, 512);
+  if (!body || Object.keys(body).length !== 1 || !orderId.test(body.id ?? "")) return json({error: "Choose a valid order."}, 400);
+  const read = () => readSubscription(namespace, {subject});
+  const current = await read();
+  if (!current.ok) return publicResult(current);
+  const {subscription} = await current.json();
+  if (subscription?.id !== body.id) return json({error: "Checkout could not be found."}, 404);
+  const unavailable = () => json({error: "This checkout is no longer open. Refresh Plans & usage to check its status."}, 409);
+  if (!subscription.resumeSessionId) return unavailable();
+  const remote = await stripePendingCheckout(subscription, env, billingFetcher);
+  if (remote?.status === "expired") {
+    // Only a verified expired session releases the hold. A completed checkout may still be awaiting its webhook.
+    const closed = await cancelCheckout(namespace, {id: body.id, subject});
+    if (!closed.ok) return publicResult(closed);
+  }
+  if (remote?.status !== "open") return unavailable();
+  const renewed = await reverify();
+  if (!renewed || renewed.subject !== session.subject || renewed.billingGeneration !== session.billingGeneration ||
+      renewed.expiresAt <= Date.now()) return json({error: "Sign in again to continue."}, 401);
+  // The reader can delete the account or Stripe can settle this order during the provider lookup.
+  const latest = await read();
+  if (!latest.ok) return publicResult(latest);
+  const after = (await latest.json()).subscription;
+  if (after?.id !== body.id || after.resumeSessionId !== subscription.resumeSessionId) return unavailable();
+  return json({checkoutUrl: remote.url});
+}
+
 export async function handleBilling(request, env, {config, session, reverify, billingFetcher}) {
   const {pathname, searchParams, search} = new URL(request.url);
   if (config?.origin !== APP_ORIGIN || session?.authMode !== "email" || session.expiresAt <= Date.now()) {
     return json({error: "Sign in with your verified reader account."}, 401);
   }
   try {
-    const subject = await accountIdentity(config, session);
+    const subject = await billingIdentity(config, session);
     const namespace = launchCommerceNamespace(env);
     const stripe = env.LAUNCH_PAYMENT_PROVIDER === "stripe";
     if (pathname === `${BILLING_API}/subscription` || pathname === `${BILLING_API}/cancel-subscription`) {
@@ -255,6 +287,11 @@ export async function handleBilling(request, env, {config, session, reverify, bi
       }
     }
     if (!purchasesOpen) return json({error: "Purchases are currently unavailable."}, 503);
+    if (pathname === `${BILLING_API}/resume-checkout`) {
+      if (!stripe) return json({error: "Not found."}, 404);
+      if (search) return json({error: "Use the checkout controls."}, 400);
+      return await resumeCheckout(request, namespace, env, {subject, session, reverify, billingFetcher});
+    }
     const plans = catalog(env);
     const quote = pathname === `${BILLING_API}/quote`;
     if (!quote && pathname !== `${BILLING_API}/checkout`) return json({error: "Not found."}, 404);
@@ -277,7 +314,7 @@ export async function handleBilling(request, env, {config, session, reverify, bi
     }
     const plan = {...terms, unit: "nano_usd", kind, ...(kind === "monthly" ? {rebillAmountMinor} : {})};
     const renewed = await reverify();
-    if (!renewed || renewed.subject !== session.subject || renewed.expiresAt <= Date.now()) {
+    if (!renewed || renewed.subject !== session.subject || renewed.billingGeneration !== session.billingGeneration || renewed.expiresAt <= Date.now()) {
       return json({error: "Sign in again to continue."}, 401);
     }
     const apply = quote ? quoteCheckout : reserveCheckout;
@@ -294,6 +331,12 @@ export async function handleBilling(request, env, {config, session, reverify, bi
     }
     const checkoutUrl = stripe ? await stripeCheckout(checkout, {name, kind}, env, billingFetcher) :
       await verotelCheckout(checkout, {name, kind}, env);
+    if (stripe) {
+      // The hosted URL contains a private fragment. Only retain the provider session identifier.
+      const sessionId = new URL(checkoutUrl).pathname.split("/").pop();
+      const stored = await rememberCheckoutSession(namespace, {subject, id: checkout.id, sessionId});
+      if (!stored.ok) return json({error: "Checkout could not be confirmed. Retry the same order."}, stored.status);
+    }
     return json({checkout, checkoutUrl});
   } catch (error) {
     if (error instanceof AccountError) return json({error: error.message}, error.status);

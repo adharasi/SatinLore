@@ -60,6 +60,14 @@ export async function accountIdentity(config, session) {
   return "account:v1:" + Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, "0")).join("");
 }
 
+// Keep existing ledgers, then isolate future registrations from purchases and usage before deletion.
+export async function billingIdentity(config, session) {
+  const subject = await accountIdentity(config, session);
+  if (!session.billingGeneration) return subject;
+  const digest = await crypto.subtle.digest("SHA-256", ENCODER.encode(`satinlore:billing-generation:${subject}:${session.billingGeneration}`));
+  return "account:v1:" + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function normalizeChannelSettings(value) {
   if (!exact(value, CHANNEL_FIELDS)) fail("Check the movement settings and try again.");
   for (const key of ["minimum", "background", "preferred", "maximum", "recovery"]) {
@@ -341,7 +349,7 @@ export class ReaderAccount {
     if (url.pathname === "/api/account/delete" && request.headers.get("X-SatinLore-Account-Mode") === "email") {
       const subject = request.headers.get("X-SatinLore-Deletion-Subject");
       if (!/^email-v1:[a-f0-9]{64}$/.test(subject)) return result({error: "Verified account required."}, 403);
-      const pending = {subject, revision: body.expectedRevision};
+      const pending = {subject, revision: body.expectedRevision, billingGeneration: request.headers.get("X-SatinLore-Deletion-Generation")};
       // Commit the background retry with the intent before attempting either destructive step.
       await this.storage.transaction(async txn => {
         const state = await txn.get("state") || emptyState();
@@ -408,7 +416,7 @@ export async function ensureEmailAccount(env, config, session, issuedAt) {
 }
 
 /** Return null for another route. Call only after the outer Worker verifies the session. */
-export async function handleAccount(request, env, { config, session } = {}) {
+export async function handleAccount(request, env, { config, session, beforeDelete } = {}) {
   const url = new URL(request.url);
   if (!ACCOUNT_ROUTES.includes(url.pathname)) return null;
   try {
@@ -435,11 +443,23 @@ export async function handleAccount(request, env, { config, session } = {}) {
     if (emailMode) headers.set("X-SatinLore-Account-Mode", "email");
     if (emailMode && request.method === "POST" && url.pathname === "/api/account/delete") {
       headers.set("X-SatinLore-Deletion-Subject", session.subject);
+      if (session.billingGeneration) headers.set("X-SatinLore-Deletion-Generation", session.billingGeneration);
     }
     if (libraryRequest) headers.set("X-SatinLore-Account-Expires-At", String(session.expiresAt));
     if (stream || body !== undefined) headers.set("Content-Type", "application/json");
     // The DO reads and validates bounded library JSON. Avoid parsing private, potentially large text twice.
-    const response = await env.READER_ACCOUNTS.get(env.READER_ACCOUNTS.idFromName(identity)).fetch(new Request(INTERNAL_ORIGIN + url.pathname, {
+    const account = env.READER_ACCOUNTS.get(env.READER_ACCOUNTS.idFromName(identity));
+    if (emailMode && beforeDelete && url.pathname === "/api/account/delete" && request.method === "POST") {
+      if (!exact(body, ["confirm", "expectedRevision"]) || body.confirm !== true || !revision(body.expectedRevision)) {
+        return result({error: "Confirm deletion before removing your account data."}, 400);
+      }
+      const current = await account.fetch(new Request(INTERNAL_ORIGIN + "/api/account", {headers}));
+      if (!current.ok) return current;
+      if ((await current.json()).revision !== body.expectedRevision) return result({error: "Reload your account before deleting it."}, 409);
+      const blocked = await beforeDelete();
+      if (blocked) return blocked;
+    }
+    const response = await account.fetch(new Request(INTERNAL_ORIGIN + url.pathname, {
       method: request.method, headers, ...(stream ? { body: request.body, duplex: "half" } : body !== undefined ? { body: JSON.stringify(body) } : {}),
     }));
     if (session.expiresAt <= Date.now()) return result({ error: "Sign in again to view your account. Reload after signing in to check any pending save." }, 403);

@@ -138,6 +138,9 @@ export class SatinLoreCommerce {
         settled_at INTEGER, refunded_amount INTEGER NOT NULL DEFAULT 0, granted_credits INTEGER NOT NULL DEFAULT 0,
         commission_amount INTEGER NOT NULL DEFAULT 0, review_reason TEXT, UNIQUE(subject,request_id))`);
       this.sql.exec("CREATE INDEX IF NOT EXISTS commerce_orders_promo ON commerce_orders(promo,status,expires_at)");
+      this.sql.exec("CREATE TABLE IF NOT EXISTS commerce_account_closures (subject TEXT PRIMARY KEY, started_at INTEGER NOT NULL)");
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS commerce_checkout_closures (
+        order_id TEXT PRIMARY KEY REFERENCES commerce_orders(id), session_id TEXT, scan_cursor TEXT, closed_at INTEGER)`);
       this.sql.exec("CREATE INDEX IF NOT EXISTS commerce_orders_recent ON commerce_orders(created_at DESC,id DESC)");
       this.sql.exec(`CREATE TABLE IF NOT EXISTS commerce_events (
         id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES commerce_orders(id), kind TEXT NOT NULL,
@@ -206,6 +209,7 @@ export class SatinLoreCommerce {
 
   quoteCheckout(value, now) {
     const input = checkoutInput(value, false);
+    this.requireOpenAccount(input.subject);
     if (input.plan.kind === "monthly") check(!this.monthlyCollision(input.subject, now), "subscription_exists", 409);
     const {commissionBps, ...quote} = this.terms(input, now);
     return json({quote});
@@ -213,6 +217,7 @@ export class SatinLoreCommerce {
 
   reserveCheckout(value, now) {
     const input = checkoutInput(value, true);
+    this.requireOpenAccount(input.subject);
     const {subject, idempotencyKey, expectedAmountMinor, plan, promotion, affiliate, provider} = input;
     const old = this.row("SELECT * FROM commerce_orders WHERE subject=? AND request_id=?", subject, idempotencyKey);
     if (old) {
@@ -356,15 +361,58 @@ export class SatinLoreCommerce {
     let {status} = orderSummary(row, now);
     if (row.renewal_state !== "active" && status !== "requires-review") status = row.renewal_state;
     else if (row.settled_at !== null) status = paidThrough > now ? "active" : "past-due";
+    const resumeSession = internal && status === "pending" && row.provider === "stripe" &&
+      this.row(`SELECT session_id FROM commerce_checkout_closures WHERE order_id=? AND closed_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM commerce_account_closures WHERE subject=?)`, row.id, row.subject);
     return {id: row.id, status, planId: row.plan, rebillAmountMinor: row.rebill_amount, currency: row.currency,
       paidThrough, renews: row.settled_at !== null && row.renewal_state === "active",
-      ...(internal ? {provider: row.provider, providerSaleId: row.sale_id} : {})};
+      ...(internal ? {provider: row.provider, providerSaleId: row.sale_id} : {}),
+      ...(resumeSession?.session_id ? {resumeSessionId: resumeSession.session_id} : {})};
   }
 
   findSubscription(subject, now, internal = false) {
     const open = this.monthlyCollision(subject, now);
     const row = open ? this.order(open.id) : this.row("SELECT * FROM commerce_orders WHERE subject=? AND plan_kind='monthly' ORDER BY created_at DESC,id DESC LIMIT 1", subject);
     return row ? this.subscriptionSummary(row, now, internal) : null;
+  }
+
+  requireOpenAccount(subject) {
+    check(!this.row("SELECT 1 FROM commerce_account_closures WHERE subject=?", subject), "account_closing", 409);
+  }
+
+  rememberCheckoutSession(value) {
+    shape(value, ["subject", "id", "sessionId"]);
+    const {id, subject, sessionId} = value;
+    check(matches(subject, SUBJECT) && matches(id, UUID) && matches(sessionId, /^cs_(?:test|live)_[A-Za-z0-9_]+$/u));
+    check(this.order(id)?.subject === subject, "checkout_not_found", 404);
+    this.sql.exec("INSERT INTO commerce_checkout_closures(order_id,session_id) VALUES(?,?) ON CONFLICT(order_id) DO UPDATE SET session_id=COALESCE(session_id,excluded.session_id)", id, sessionId);
+    check(this.row("SELECT session_id FROM commerce_checkout_closures WHERE order_id=?", id)?.session_id === sessionId, "checkout_session_mismatch", 409);
+    if (this.row("SELECT 1 FROM commerce_account_closures WHERE subject=?", subject)) return json({code: "account_closing"}, 409);
+    return json({ok: true});
+  }
+
+  nextAccountClosure(value, now) {
+    shape(value, ["subject"], ["closedOrderId", "scannedOrderId", "scanCursor"]);
+    const {subject, closedOrderId, scannedOrderId, scanCursor} = value;
+    check(matches(subject, SUBJECT));
+    this.sql.exec("INSERT OR IGNORE INTO commerce_account_closures VALUES(?,?)", subject, now);
+    if (scannedOrderId !== undefined || scanCursor !== undefined) {
+      check(matches(scannedOrderId, UUID) && this.order(scannedOrderId)?.subject === subject && matches(scanCursor, /^cs_[A-Za-z0-9_]{1,93}$/u));
+      this.sql.exec(`INSERT INTO commerce_checkout_closures(order_id,scan_cursor) VALUES(?,?)
+        ON CONFLICT(order_id) DO UPDATE SET scan_cursor=excluded.scan_cursor`, scannedOrderId, scanCursor);
+    }
+    if (closedOrderId !== undefined) {
+      check(matches(closedOrderId, UUID) && this.order(closedOrderId)?.subject === subject, "checkout_not_found", 404);
+      this.sql.exec(`INSERT INTO commerce_checkout_closures(order_id,closed_at) VALUES(?,?)
+        ON CONFLICT(order_id) DO UPDATE SET closed_at=COALESCE(closed_at,excluded.closed_at)`, closedOrderId, now);
+    }
+    const order = this.row(`SELECT o.id,o.plan_kind AS kind,o.provider,o.sale_id AS saleId,
+      o.created_at AS createdAt,o.expires_at AS expiresAt,c.session_id AS sessionId,c.scan_cursor AS scanCursor
+      FROM commerce_orders o LEFT JOIN commerce_checkout_closures c ON c.order_id=o.id
+      WHERE o.subject=? AND c.closed_at IS NULL AND
+        (o.plan_kind='monthly' OR (o.settled_at IS NULL AND o.expires_at>?))
+      ORDER BY CASE WHEN o.sale_id IS NULL AND c.session_id IS NULL THEN 1 ELSE 0 END,o.created_at,o.id LIMIT 1`, subject, now);
+    return json({order: order ?? null});
   }
 
   readSubscription(value, now) {
@@ -680,6 +728,8 @@ export class SatinLoreCommerce {
       case "updateSubscriptionLifecycle": return this.updateSubscriptionLifecycle(fields, now);
       case "readEntitlement": return this.readEntitlement(fields, now);
       case "readSubscription": return this.readSubscription(fields, now);
+      case "rememberCheckoutSession": return this.rememberCheckoutSession(fields);
+      case "nextAccountClosure": return this.nextAccountClosure(fields, now);
       case "readStripePayment": return this.readStripePayment(fields);
       case "savePromotion": return this.savePromotion(fields, now);
       case "saveAffiliate": return this.saveAffiliate(fields);
@@ -737,6 +787,8 @@ export const reverseCheckout = (namespace, fields) => commerceRequest(namespace,
 export const settleSubscription = (namespace, fields) => commerceRequest(namespace, {action: "settleSubscription", fields});
 export const updateSubscriptionLifecycle = (namespace, fields) => commerceRequest(namespace, {action: "updateSubscriptionLifecycle", fields});
 export const readEntitlement = (namespace, fields) => commerceRequest(namespace, {action: "readEntitlement", fields});
+export const nextAccountClosure = (namespace, fields) => commerceRequest(namespace, {action: "nextAccountClosure", fields});
+export const rememberCheckoutSession = (namespace, fields) => commerceRequest(namespace, {action: "rememberCheckoutSession", fields});
 export const readSubscription = (namespace, fields) => commerceRequest(namespace, {action: "readSubscription", fields});
 export const readStripePayment = (namespace, fields) => commerceRequest(namespace, {action: "readStripePayment", fields});
 export const savePromotion = (namespace, fields) => commerceRequest(namespace, {action: "savePromotion", fields});
